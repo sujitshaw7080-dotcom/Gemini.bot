@@ -1,161 +1,184 @@
 import telebot
 from telebot import types
+import requests
+import os
+import threading
+import sqlite3
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
-# --- CONFIGURATION (Your Details) ---
+# ==========================================
+# ⚙️ CONFIGURATION (YOUR MASTER SETTINGS)
+# ==========================================
 BOT_TOKEN = "8996622386:AAEwYs0-r-CmIMO93tbP4YiRl2dcg87isHk"
 SUPPORT_USERNAME = "@SMTgranter"
 USDT_ADDRESS = "0x2F056615CfEd569ee217B3FcE1E4271d4c3Fdbd6"
-NETWORK = "BEP20 (Binance Smart Chain)"
-BINANCE_ID = "1089715550"
+PRICE_USDT_PER_LINK = 0.75
 
-# Initialize the bot
+BSCSCAN_API_KEY = "SVXUC72AUHYUAHVUXXWD1SMB3YXJFWPN3N"
+SECRET_ADMIN_PASS = "OWNER2026"  
+
+# ==========================================
+# 🗄️ PURE PYTHON DATABASE (SQLITE)
+# ==========================================
+def init_db():
+    conn = sqlite3.connect('store.db', check_same_thread=False)
+    c = conn.cursor()
+    c.execute('''CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY, link TEXT, status TEXT)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS used_txids (txid TEXT PRIMARY KEY)''')
+    conn.commit()
+    return conn, c
+
+conn, c = init_db()
 bot = telebot.TeleBot(BOT_TOKEN)
+MENU_OPTIONS = ["Start", "🤖 AI Subscriptions", "👛 Wallet / Pay", "💬 Support"]
 
-# --- SECTION 1: The Keyboard Menu ---
+# ==========================================
+# 👑 SECRET ADMIN BACKDOOR
+# ==========================================
+@bot.message_handler(func=lambda msg: msg.text == SECRET_ADMIN_PASS)
+def trigger_admin(message):
+    c.execute("SELECT COUNT(*) FROM links WHERE status='available'")
+    available = c.fetchone()[0]
+    
+    msg_text = (f"👑 *Admin Mode Unlocked*\n\n"
+                f"📦 Current Unsold Links: `{available}`\n\n"
+                f"👇 *Paste your Gemini Links below*\n"
+                f"(Ek baar mein kitne bhi links bhej sakte ho, line badal kar). Kaam ho jaye toh `Done` likh dena.")
+    msg = bot.send_message(message.chat.id, msg_text, parse_mode="Markdown")
+    bot.register_next_step_handler(msg, process_add_link)
+
+def process_add_link(message):
+    text = message.text.strip()
+    if text.lower() == 'done' or text in MENU_OPTIONS:
+        bot.send_message(message.chat.id, "🚪 Exited Admin Mode.")
+        send_welcome(message)
+        return
+
+    links = text.split('\n')
+    added = 0
+    for link in links:
+        link = link.strip()
+        if link.startswith("http"):
+            c.execute("INSERT INTO links (link, status) VALUES (?, ?)", (link, "available"))
+            added += 1
+    
+    if added > 0:
+        conn.commit()
+        msg = bot.send_message(message.chat.id, f"✅ *{added} Links Database mein add ho gaye!* \nAur add karne hai toh paste karo, warna `Done` likho.", parse_mode="Markdown")
+    else:
+        msg = bot.send_message(message.chat.id, "❌ Valid link nahi mila. (Link 'http' se start hona chahiye). Wapas paste karo ya `Done` likho.")
+    
+    bot.register_next_step_handler(msg, process_add_link)
+
+# ==========================================
+# 🛒 MENUS & CHECKOUT
+# ==========================================
 def main_menu():
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    
-    # Create the buttons
-    btn_start = types.KeyboardButton("Start")
-    btn_ai = types.KeyboardButton("🤖 AI Subscriptions")
-    btn_wallet = types.KeyboardButton("👛 Wallet / Pay")
-    btn_orders = types.KeyboardButton("🧾 Orders")
-    btn_gift = types.KeyboardButton("🏷️ Gift code")
-    btn_support = types.KeyboardButton("💬 Support")
-    btn_profile = types.KeyboardButton("👤 Profile")
-    btn_language = types.KeyboardButton("🌐 Language")
-
-    # Arrange the buttons in rows
-    markup.row(btn_start)
-    markup.row(btn_ai, btn_wallet)
-    markup.row(btn_orders, btn_gift)
-    markup.row(btn_support)
-    markup.row(btn_profile, btn_language)
-    
+    markup.add(*[types.KeyboardButton(m) for m in MENU_OPTIONS])
     return markup
 
-# --- SECTION 2: The /start Command ---
 @bot.message_handler(commands=['start'])
 @bot.message_handler(func=lambda msg: msg.text == "Start")
 def send_welcome(message):
-    user_name = message.from_user.first_name
+    bot.send_message(message.chat.id, "🤖 *AI Subscriptions Store*\n━━━━━━━━━━━━━━━━━━\nPremium AI Accounts via Direct Link.", parse_mode="Markdown", reply_markup=main_menu())
 
-    welcome_text = (
-        f"🤖 *AI Subscriptions Store*\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"✦ *Hello {user_name}*\n\n"
-        f"Premium AI Accounts. Pay securely via USDT / Binance Pay, and get instant automated delivery in this chat.\n\n"
-        f"🤖 *AI Subscriptions* — browse and buy AI tools\n"
-        f"👛 *Wallet / Pay* — USDT payment details\n"
-        f"🧾 *Orders* — your purchased accounts\n"
-        f"🏷️ *Gift code* — credit store balance\n"
-        f"💬 *Support* — contact admin for issues\n\n"
-        f"💡 _Ensure you send crypto on the correct network._"
-    )
-
-    bot.send_message(
-        message.chat.id, 
-        welcome_text, 
-        parse_mode="Markdown", 
-        reply_markup=main_menu()
-    )
-
-# --- SECTION 3: Handling Menu Clicks ---
 @bot.message_handler(func=lambda msg: True)
-def handle_menu_clicks(message):
+def handle_menu(message):
     text = message.text
-
     if text == "🤖 AI Subscriptions":
-        # Create an inline button for Gemini
-        markup = types.InlineKeyboardMarkup(row_width=1)
-        btn1 = types.InlineKeyboardButton("🛒 Buy Gemini Advanced (0.75 USDT)", callback_data="buy_gemini")
-        markup.add(btn1)
-
-        catalog_text = (
-            "🤖 *Available AI Subscriptions:*\n\n"
-            "Select an AI below to start the automated purchase process:"
-        )
-        bot.send_message(message.chat.id, catalog_text, parse_mode="Markdown", reply_markup=markup)
-
+        markup = types.InlineKeyboardMarkup()
+        markup.add(types.InlineKeyboardButton(f"🛒 Buy Gemini ({PRICE_USDT_PER_LINK} USDT)", callback_data="buy_gemini"))
+        bot.send_message(message.chat.id, "🤖 *Available AI Subscriptions:*", parse_mode="Markdown", reply_markup=markup)
     elif text == "👛 Wallet / Pay":
-        pay_text = (
-            f"💳 *Crypto Payment Details*\n\n"
-            f"• *Coin:* USDT (Tether)\n"
-            f"• *Network:* `{NETWORK}`\n"
-            f"• *Address:* `{USDT_ADDRESS}`\n\n"
-            f"🔸 *Binance Pay (No Fees):*\n"
-            f"• *Binance ID:* `{BINANCE_ID}`\n\n"
-            f"⚠️ *WARNING:* Only send USDT on the {NETWORK} network. Assets sent to the wrong network will be lost.\n\n"
-            f"👉 Go to *🤖 AI Subscriptions* to buy and receive your account automatically."
-        )
-        bot.send_message(message.chat.id, pay_text, parse_mode="Markdown")
-
-    elif text == "🧾 Orders":
-        bot.send_message(message.chat.id, "🧾 *Your Recent Orders:*\n\nNo active purchases found. Buy an AI first.", parse_mode="Markdown")
-
-    elif text == "🏷️ Gift code":
-        bot.send_message(message.chat.id, "🎁 Send your promo or gift code below to redeem:")
-
+        bot.send_message(message.chat.id, f"💳 *Wallet*\nUSDT BEP20: `{USDT_ADDRESS}`", parse_mode="Markdown")
     elif text == "💬 Support":
-        support_text = f"💬 Need help or reporting an issue? Contact admin directly: {SUPPORT_USERNAME}"
-        bot.send_message(message.chat.id, support_text)
+        bot.send_message(message.chat.id, f"💬 Contact {SUPPORT_USERNAME}")
 
-    elif text == "👤 Profile":
-        profile_text = (
-            f"👤 *Account Details*\n\n"
-            f"• *Name:* {message.from_user.first_name}\n"
-            f"• *User ID:* `{message.from_user.id}`"
-        )
-        bot.send_message(message.chat.id, profile_text, parse_mode="Markdown")
-
-    elif text == "🌐 Language":
-        bot.send_message(message.chat.id, "🌐 Currently, English is the default active language.")
-
-# --- SECTION 4: The Buying & Delivery Process ---
 @bot.callback_query_handler(func=lambda call: call.data == 'buy_gemini')
-def handle_buy_callback(call):
-    ai_name = "Gemini Advanced"
-    price_usdt = "0.75 USDT"
+def handle_buy(call):
+    msg = bot.send_message(call.message.chat.id, "🔢 *How many links do you want to buy?* (Type a number)", parse_mode="Markdown")
+    bot.register_next_step_handler(msg, process_qty)
+
+def process_qty(message):
+    text = message.text.strip()
+    if text in MENU_OPTIONS: return handle_menu(message)
+    if not text.isdigit() or int(text) < 1: return
     
-    payment_instruction = (
-        f"🛒 *You are buying {ai_name}*\n\n"
-        f"1. Open your Crypto Wallet or Binance App\n"
-        f"2. Send exactly *{price_usdt}* to:\n\n"
-        f"🔸 *Via Crypto Network:*\n"
-        f"• Address: `{USDT_ADDRESS}`\n"
-        f"• Network: *{NETWORK}*\n\n"
-        f"🔸 *Via Binance Pay (Instant & Free):*\n"
-        f"• Binance ID: `{BINANCE_ID}`\n\n"
-        f"👇 *After sending, paste your Transaction Hash (TxID) or Binance Order ID below:* (Our system will verify and deliver instantly)"
-    )
-    
-    # Send instructions and wait for the user's next message
-    msg = bot.send_message(call.message.chat.id, payment_instruction, parse_mode="Markdown")
-    bot.register_next_step_handler(msg, process_automated_delivery, ai_name)
+    qty = int(text)
+    total = qty * PRICE_USDT_PER_LINK
+    msg = bot.send_message(message.chat.id, f"💰 *Total:* `{total} USDT`\nSend to `{USDT_ADDRESS}` (BEP20)\n\n👇 *Paste TxID here:*", parse_mode="Markdown")
+    bot.register_next_step_handler(msg, verify_and_deliver, qty, total)
 
-def process_automated_delivery(message, ai_name):
-    tx_id = message.text
+# ==========================================
+# 🛡️ BSCSCAN VERIFICATION & DELIVERY
+# ==========================================
+def verify_and_deliver(message, quantity, total_price):
+    txid = message.text.strip()
+    if txid in MENU_OPTIONS: return handle_menu(message)
+    if not txid.startswith("0x") or len(txid) != 66:
+        bot.send_message(message.chat.id, "❌ *Invalid TxID format.*", parse_mode="Markdown")
+        return
 
-    # Check if the text they sent looks like a real Transaction ID
-    if len(tx_id) > 8:
+    bot.send_message(message.chat.id, "🔄 *Scanning Blockchain...*")
+    try:
+        # 1. Double-Spend Check (Local DB)
+        c.execute("SELECT txid FROM used_txids WHERE txid=?", (txid,))
+        if c.fetchone():
+            bot.send_message(message.chat.id, "❌ *Error:* TxID already redeemed!")
+            return
+
+        # 2. Etherscan V2 API Verification
+        url = f"https://api.etherscan.io/v2/api?chainid=56&module=account&action=tokentx&address={USDT_ADDRESS}&page=1&offset=50&sort=desc&apikey={BSCSCAN_API_KEY}"
+        response = requests.get(url).json()
         
-        # --- YOUR AI ACCOUNT DETAILS GO HERE ---
-        email = "your_gemini_email@gmail.com"
-        password = "YourSecretPassword123"
-        
-        success_msg = (
-            f"✅ *Payment Transaction Processing!*\n"
-            f"ID/Hash: `{tx_id}`\n\n"
-            f"🎉 Here are your {ai_name} credentials:\n"
-            f"━━━━━━━━━━━━━━━━━━\n"
-            f"📧 *Email:* `{email}`\n"
-            f"🔑 *Password:* `{password}`\n"
-            f"━━━━━━━━━━━━━━━━━━\n"
-            f"⚠️ Please do not change the password. For issues, contact {SUPPORT_USERNAME}."
-        )
-        bot.send_message(message.chat.id, success_msg, parse_mode="Markdown")
-    else:
-        bot.send_message(message.chat.id, f"❌ Invalid Transaction ID. Please try buying again or contact {SUPPORT_USERNAME}.")
+        is_valid = False
+        if response.get('status') == '1':
+            for tx in response['result']:
+                if tx['hash'].lower() == txid.lower() and tx['to'].lower() == USDT_ADDRESS.lower() and tx['tokenSymbol'].upper() == 'USDT':
+                    paid = int(tx['value']) / (10 ** int(tx['tokenDecimal']))
+                    if paid >= total_price:
+                        is_valid = True
+                        break
 
-# --- SECTION 5: Start the Bot Engine ---
+        if not is_valid:
+            bot.send_message(message.chat.id, "❌ *Payment Not Found or Amount Invalid.*")
+            return
+
+        # 3. Fulfillment from SQLite Database
+        c.execute("SELECT id, link FROM links WHERE status='available' LIMIT ?", (quantity,))
+        rows = c.fetchall()
+
+        if len(rows) < quantity:
+            bot.send_message(message.chat.id, "❌ *Out of Stock.* Contact Admin.")
+            return
+
+        # 4. Mark Sold and Log TxID
+        dispensed = []
+        for row in rows:
+            link_id, link_url = row[0], row[1]
+            dispensed.append(link_url)
+            c.execute("UPDATE links SET status='sold' WHERE id=?", (link_id,))
+        
+        c.execute("INSERT INTO used_txids (txid) VALUES (?)", (txid,))
+        conn.commit()
+
+        # 5. Deliver to User
+        txt = "\n\n".join([f"🔗 {l}" for l in dispensed])
+        bot.send_message(message.chat.id, f"✅ *Payment Verified!*\n\n{txt}")
+
+    except Exception as e:
+        bot.send_message(message.chat.id, f"⚠️ Error: System overloaded, try again.")
+
+# ==========================================
+# 🌐 RENDER DUMMY SERVER (Keeps bot awake)
+# ==========================================
+class Dummy(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Bot Database is Alive!")
+
+threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8080))), Dummy).serve_forever(), daemon=True).start()
 bot.infinity_polling()
+
