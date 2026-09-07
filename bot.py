@@ -14,11 +14,10 @@ BOT_TOKEN = "8996622386:AAEwYs0-r-CmIMO93tbP4YiRl2dcg87isHk"
 SUPPORT_USERNAME = "@SMTgranter"
 USDT_ADDRESS = "0x2F056615CfEd569ee217B3FcE1E4271d4c3Fdbd6"
 BINANCE_ID = "1089715550"
-PRICE_USDT_PER_LINK = 0.75
 BSCSCAN_API_KEY = "SVXUC72AUHYUAHVUXXWD1SMB3YXJFWPN3N"
 
-# 👑 SECRET ADMIN CODE (Now Case-Insensitive)
-SECRET_ADMIN_PASS = "owner2026"  
+SECRET_ADMIN_PASS = "owner2026"
+SECRET_PRICE_PASS = "price2026"  # New Loophole for Price
 
 bot = telebot.TeleBot(BOT_TOKEN)
 
@@ -28,11 +27,8 @@ bot = telebot.TeleBot(BOT_TOKEN)
 def init_db():
     conn = sqlite3.connect('store.db', check_same_thread=False)
     c = conn.cursor()
-    # Inventory Table
     c.execute('''CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY, link TEXT, status TEXT)''')
-    # Used TxIDs Table
     c.execute('''CREATE TABLE IF NOT EXISTS used_txids (txid TEXT PRIMARY KEY)''')
-    # Users Profile & Wallet Table
     c.execute('''CREATE TABLE IF NOT EXISTS users (
                  user_id INTEGER PRIMARY KEY, 
                  custom_id TEXT, 
@@ -40,18 +36,22 @@ def init_db():
                  username TEXT, 
                  balance REAL DEFAULT 0.0, 
                  spent REAL DEFAULT 0.0)''')
-    # User Orders Log
     c.execute('''CREATE TABLE IF NOT EXISTS orders (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  user_id INTEGER,
                  item TEXT,
                  date TIMESTAMP DEFAULT CURRENT_TIMESTAMP)''')
+    
+    # New Settings Table for Dynamic Pricing
+    c.execute('''CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)''')
+    c.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('price', '0.75')")
+    
     conn.commit()
     return conn, c
 
 conn, c = init_db()
 
-# Helper: Get or Create User Profile
+# DB Helpers
 def get_user(user_id, name, username):
     c.execute("SELECT * FROM users WHERE user_id=?", (user_id,))
     user = c.fetchone()
@@ -70,9 +70,18 @@ def update_balance(user_id, amount, spent=False):
         c.execute("UPDATE users SET balance = balance + ? WHERE user_id=?", (amount, user_id))
     conn.commit()
 
+def get_price():
+    c.execute("SELECT value FROM settings WHERE key='price'")
+    return float(c.fetchone()[0])
+
+def set_price(new_price):
+    c.execute("UPDATE settings SET value=? WHERE key='price'", (str(new_price),))
+    conn.commit()
+
 # ==========================================
-# 🛒 BEAUTIFUL UI MENUS
+# 🛒 PREMIUM UI MENUS
 # ==========================================
+MENU_START = "✨ Start"
 MENU_PRODUCTS = "🏪 Products"
 MENU_WALLET = "👛 Wallet"
 MENU_ORDERS = "🧾 Orders"
@@ -81,42 +90,45 @@ MENU_PROFILE = "📟 Profile"
 
 def main_menu():
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    markup.add(
-        types.KeyboardButton(MENU_PRODUCTS), types.KeyboardButton(MENU_WALLET),
-        types.KeyboardButton(MENU_ORDERS), types.KeyboardButton(MENU_SUPPORT),
-        types.KeyboardButton(MENU_PROFILE)
-    )
+    markup.add(types.KeyboardButton(MENU_START))
+    markup.add(types.KeyboardButton(MENU_PRODUCTS), types.KeyboardButton(MENU_WALLET))
+    markup.add(types.KeyboardButton(MENU_ORDERS), types.KeyboardButton(MENU_SUPPORT))
+    markup.add(types.KeyboardButton(MENU_PROFILE))
     return markup
 
 @bot.message_handler(commands=['start'])
+@bot.message_handler(func=lambda msg: msg.text == MENU_START)
 def send_welcome(message):
     get_user(message.chat.id, message.from_user.first_name, message.from_user.username)
     welcome_text = (
-        "✨ *Welcome to the AI Subscriptions Store*\n"
+        "👋 *Welcome to ALEX AI STORE*\n"
         "━━━━━━━━━━━━━━━━━━\n"
-        "Premium AI Accounts via Direct Link.\n\n"
-        "Use the menu below to navigate."
+        "✨ *Premium AI Accounts via Direct Link.*\n\n"
+        "🔹 Fast & Automated Delivery\n"
+        "🔹 Secure Crypto Payments\n\n"
+        "👇 *Use the menu below to navigate.*"
     )
     bot.send_message(message.chat.id, welcome_text, parse_mode="Markdown", reply_markup=main_menu())
 
 # ==========================================
-# 👑 ADMIN BACKDOOR (FIXED CASE SENSITIVITY)
+# 👑 ADMIN BACKDOORS (INVENTORY & PRICING)
 # ==========================================
+# 1. Inventory Admin
 @bot.message_handler(func=lambda msg: msg.text and msg.text.strip().lower() == SECRET_ADMIN_PASS)
 def trigger_admin(message):
     c.execute("SELECT COUNT(*) FROM links WHERE status='available'")
     available = c.fetchone()[0]
-    
-    msg_text = (f"👑 *Admin Mode Unlocked*\n\n"
-                f"📦 Current Unsold Links: `{available}`\n\n"
+    msg_text = (f"👑 *Admin Panel (Inventory)*\n"
+                f"━━━━━━━━━━━━━━━━━━\n"
+                f"📦 Current Stock: `{available}`\n\n"
                 f"👇 *Paste your Gemini Links below*\n"
-                f"(Paste as many as you want, separate by new lines). Type `Done` when finished.")
+                f"(Paste multiple links by separating them with new lines). Type `Done` to exit.")
     msg = bot.send_message(message.chat.id, msg_text, parse_mode="Markdown")
     bot.register_next_step_handler(msg, process_add_link)
 
 def process_add_link(message):
     text = message.text.strip()
-    if text.lower() == 'done' or text in [MENU_PRODUCTS, MENU_WALLET, MENU_ORDERS, MENU_SUPPORT, MENU_PROFILE]:
+    if text.lower() == 'done' or text in [MENU_START, MENU_PRODUCTS, MENU_WALLET, MENU_ORDERS, MENU_SUPPORT, MENU_PROFILE]:
         bot.send_message(message.chat.id, "🚪 Exited Admin Mode.", reply_markup=main_menu())
         return
 
@@ -130,13 +142,41 @@ def process_add_link(message):
     
     if added > 0:
         conn.commit()
-        msg = bot.send_message(message.chat.id, f"✅ *{added} Links added to Database!* \nPaste more or type `Done`.", parse_mode="Markdown")
+        msg = bot.send_message(message.chat.id, f"✅ *{added} Links added!* \nPaste more or type `Done`.", parse_mode="Markdown")
     else:
-        msg = bot.send_message(message.chat.id, "❌ No valid links found. (Must start with 'http'). Try again or type `Done`.")
+        msg = bot.send_message(message.chat.id, "❌ No valid links found. Try again or type `Done`.")
     bot.register_next_step_handler(msg, process_add_link)
 
+# 2. Pricing Admin
+@bot.message_handler(func=lambda msg: msg.text and msg.text.strip().lower() == SECRET_PRICE_PASS)
+def trigger_price_admin(message):
+    current_price = get_price()
+    msg_text = (f"👑 *Admin Panel (Pricing)*\n"
+                f"━━━━━━━━━━━━━━━━━━\n"
+                f"💰 Current Price: `${current_price}`\n\n"
+                f"👇 *Type the new price below (e.g., 0.85)*\n"
+                f"Or type `Cancel` to exit.")
+    msg = bot.send_message(message.chat.id, msg_text, parse_mode="Markdown")
+    bot.register_next_step_handler(msg, process_new_price)
+
+def process_new_price(message):
+    text = message.text.strip()
+    if text.lower() == 'cancel' or text in [MENU_START, MENU_PRODUCTS, MENU_WALLET, MENU_ORDERS, MENU_SUPPORT, MENU_PROFILE]:
+        bot.send_message(message.chat.id, "🚪 Exited Pricing Mode.", reply_markup=main_menu())
+        return
+    
+    try:
+        new_price = float(text)
+        if new_price < 0:
+            raise ValueError
+        set_price(new_price)
+        bot.send_message(message.chat.id, f"✅ *Success!* The price has been permanently updated to `${new_price}`", parse_mode="Markdown", reply_markup=main_menu())
+    except ValueError:
+        msg = bot.send_message(message.chat.id, "❌ Invalid amount. Please type a valid number (e.g., 0.85) or type `Cancel`.")
+        bot.register_next_step_handler(msg, process_new_price)
+
 # ==========================================
-# 📱 MENU HANDLERS (PROFILE, WALLET, STORE)
+# 📱 MENU HANDLERS
 # ==========================================
 @bot.message_handler(func=lambda msg: msg.text in [MENU_PRODUCTS, MENU_WALLET, MENU_ORDERS, MENU_SUPPORT, MENU_PROFILE])
 def handle_menu(message):
@@ -145,27 +185,26 @@ def handle_menu(message):
 
     if message.text == MENU_PROFILE:
         profile_text = (
-            f"📟 *Profile*\n"
+            f"🟢 *Profile Overview*\n"
             f"━━━━━━━━━━━━━━━━━━\n"
-            f"✨ *Name:* {name}\n"
+            f"👤 *Name:* {name}\n"
             f"🏷️ *Username:* @{username}\n"
-            f"🆔 *ID:* `{cid}`\n"
-            f"💰 *Wallet:* `${balance:.3f}`\n"
-            f"🧾 *Spent:* `${spent:.3f}`\n"
+            f"🆔 *ID:* `{cid}`\n\n"
+            f"💰 *Wallet Balance:* `${balance:.3f}`\n"
+            f"🧾 *Total Spent:* `${spent:.3f}`\n"
         )
         markup = types.InlineKeyboardMarkup()
-        markup.add(types.InlineKeyboardButton("💳 Add Funds", callback_data="add_funds"),
-                   types.InlineKeyboardButton("🏪 Products", callback_data="show_products"))
+        markup.add(types.InlineKeyboardButton("🟢 Add Funds", callback_data="add_funds"))
         bot.send_message(message.chat.id, profile_text, parse_mode="Markdown", reply_markup=markup)
 
     elif message.text == MENU_WALLET:
         wallet_text = (
-            f"👛 *Wallet*\n"
+            f"👛 *Your Wallet*\n"
             f"━━━━━━━━━━━━━━━━━━\n"
             f"💰 *Balance:* `${balance:.3f}`\n"
             f"🆔 *Customer ID:* `{cid}`\n\n"
-            f"📌 *Tap Add funds to top up your balance.*\n"
-            f"✅ *Accepted:* USDT (BEP20), Binance Pay\n"
+            f"📌 *Tap 'Add Funds' to top up your balance.*\n\n"
+            f"✅ *Accepted:* Binance Pay, USDT (BEP20)\n"
         )
         markup = types.InlineKeyboardMarkup()
         markup.add(types.InlineKeyboardButton("💳 Add Funds", callback_data="add_funds"))
@@ -178,7 +217,7 @@ def handle_menu(message):
         c.execute("SELECT item, date FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 5", (uid,))
         orders = c.fetchall()
         if not orders:
-            bot.send_message(message.chat.id, "🧾 *Recent Orders*\n\nNo orders found yet.", parse_mode="Markdown")
+            bot.send_message(message.chat.id, "🧾 *Recent Orders*\n━━━━━━━━━━━━━━━━━━\n\n• No orders found yet.", parse_mode="Markdown")
         else:
             txt = "🧾 *Recent Orders*\n━━━━━━━━━━━━━━━━━━\n"
             for o in orders:
@@ -186,26 +225,23 @@ def handle_menu(message):
             bot.send_message(message.chat.id, txt, parse_mode="Markdown")
 
     elif message.text == MENU_SUPPORT:
-        bot.send_message(message.chat.id, f"📇 *Support*\n\nIf you need help or want to pay via Binance Pay, contact {SUPPORT_USERNAME}", parse_mode="Markdown")
+        bot.send_message(message.chat.id, f"📇 *Customer Support*\n━━━━━━━━━━━━━━━━━━\n\n💬 Need help or want to pay via Binance Pay?\n\n👉 Contact: {SUPPORT_USERNAME}", parse_mode="Markdown")
 
 def show_products(message):
     c.execute("SELECT COUNT(*) FROM links WHERE status='available'")
     stock = c.fetchone()[0]
+    current_price = get_price()
     
     prod_text = (
-        f"🏪 *Products Store*\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
         f"🤖 *Gemini Advanced Access Link*\n"
-        f"💰 *Price:* `${PRICE_USDT_PER_LINK}`\n"
-        f"📦 *In Stock:* `{stock}`"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"💰 *Price:* `${current_price}`\n"
+        f"📦 *In Stock:* `{stock}`\n\n"
+        f"✅ Premium personal access link."
     )
     markup = types.InlineKeyboardMarkup()
-    markup.add(types.InlineKeyboardButton(f"🛒 Buy Gemini (${PRICE_USDT_PER_LINK})", callback_data="buy_gemini"))
+    markup.add(types.InlineKeyboardButton(f"🛒 Buy Gemini (${current_price})", callback_data="buy_gemini"))
     bot.send_message(message.chat.id, prod_text, parse_mode="Markdown", reply_markup=markup)
-
-@bot.callback_query_handler(func=lambda call: call.data == 'show_products')
-def callback_show_products(call):
-    show_products(call.message)
 
 # ==========================================
 # 💳 ADD FUNDS (TOP-UP SYSTEM)
@@ -215,26 +251,30 @@ def handle_add_funds(call):
     msg_text = (
         f"💳 *Add Funds to Wallet*\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"To automatically top up, send *USDT* to our BEP20 address below:\n\n"
+        f"🔹 *Auto-Deposit (USDT BEP20)*\n"
+        f"Send USDT to the address below:\n\n"
         f"`{USDT_ADDRESS}`\n"
-        f"*(Network: BEP20)*\n\n"
-        f"👇 *Paste your 66-character TxID Hash below to verify:*\n\n"
-        f"*(To pay via Binance Pay ID `{BINANCE_ID}`, please contact {SUPPORT_USERNAME} manually)*"
+        f"*(Network: BEP20 Only)*\n\n"
+        f"👇 *Paste your TxID Hash below to verify:*\n\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"🔹 *Manual Binance Pay*\n"
+        f"Send to Binance ID: `{BINANCE_ID}`\n"
+        f"*(Message {SUPPORT_USERNAME} to add funds manually)*"
     )
     msg = bot.send_message(call.message.chat.id, msg_text, parse_mode="Markdown")
     bot.register_next_step_handler(msg, process_txid)
 
 def process_txid(message):
     txid = message.text.strip()
-    if txid in [MENU_PRODUCTS, MENU_WALLET, MENU_ORDERS, MENU_SUPPORT, MENU_PROFILE]:
+    if txid in [MENU_START, MENU_PRODUCTS, MENU_WALLET, MENU_ORDERS, MENU_SUPPORT, MENU_PROFILE]:
         handle_menu(message)
         return
 
     if not txid.startswith("0x") or len(txid) != 66:
-        bot.send_message(message.chat.id, "❌ *Invalid TxID.* Please send a valid BEP20 TxID.", parse_mode="Markdown")
+        bot.send_message(message.chat.id, "❌ *Invalid TxID.* Please send a valid BEP20 TxHash.", parse_mode="Markdown")
         return
 
-    bot.send_message(message.chat.id, "🔄 *Scanning Blockchain for your deposit...*")
+    bot.send_message(message.chat.id, "🔄 *Scanning Blockchain...*")
     try:
         c.execute("SELECT txid FROM used_txids WHERE txid=?", (txid,))
         if c.fetchone():
@@ -252,19 +292,19 @@ def process_txid(message):
                     break
 
         if deposit_amount <= 0:
-            bot.send_message(message.chat.id, "❌ *Deposit Not Found.* Make sure the transaction is confirmed.")
+            bot.send_message(message.chat.id, "❌ *Deposit Not Found.* Wait for network confirmation and try again.")
             return
 
         c.execute("INSERT INTO used_txids (txid) VALUES (?)", (txid,))
         update_balance(message.chat.id, deposit_amount, spent=False)
         
-        bot.send_message(message.chat.id, f"✅ *Success!* `${deposit_amount:.3f}` has been added to your wallet.", parse_mode="Markdown")
+        bot.send_message(message.chat.id, f"✅ *Success!* `${deposit_amount:.3f}` added to your wallet.", parse_mode="Markdown")
 
     except Exception as e:
         bot.send_message(message.chat.id, f"⚠️ Network error. Please try again later.")
 
 # ==========================================
-# 🛒 BUY FROM WALLET BALANCE
+# 🛒 SMART BUYING LOGIC
 # ==========================================
 @bot.callback_query_handler(func=lambda call: call.data == 'buy_gemini')
 def handle_buy(call):
@@ -273,46 +313,46 @@ def handle_buy(call):
 
 def process_purchase(message):
     text = message.text.strip()
-    if text in [MENU_PRODUCTS, MENU_WALLET, MENU_ORDERS, MENU_SUPPORT, MENU_PROFILE]:
+    if text in [MENU_START, MENU_PRODUCTS, MENU_WALLET, MENU_ORDERS, MENU_SUPPORT, MENU_PROFILE]:
         handle_menu(message)
         return
     if not text.isdigit() or int(text) < 1: 
         return
     
     qty = int(text)
-    total_cost = qty * PRICE_USDT_PER_LINK
+    current_price = get_price()
+    total_cost = qty * current_price
     
+    c.execute("SELECT COUNT(*) FROM links WHERE status='available'")
+    stock = c.fetchone()[0]
+
+    if qty > stock:
+        bot.send_message(message.chat.id, f"❌ *Insufficient Stock*\n\nYou requested: `{qty}`\nAvailable Stock: `{stock}`\n\nPlease enter a lower amount.", parse_mode="Markdown")
+        return
+
     user_data = get_user(message.chat.id, message.from_user.first_name, message.from_user.username)
     balance = user_data[4]
 
     if balance < total_cost:
         markup = types.InlineKeyboardMarkup()
-        markup.add(types.InlineKeyboardButton("💳 Add Funds", callback_data="add_funds"))
-        bot.send_message(message.chat.id, f"❌ *Insufficient Balance*\n\nCost: `${total_cost}`\nYour Balance: `${balance:.3f}`\n\nPlease top up your wallet.", parse_mode="Markdown", reply_markup=markup)
+        markup.add(types.InlineKeyboardButton("🟢 Add Funds", callback_data="add_funds"))
+        bot.send_message(message.chat.id, f"❌ *Insufficient Balance*\n\nCost: `${total_cost}`\nYour Balance: `${balance:.3f}`\n\nPlease top up your wallet to proceed.", parse_mode="Markdown", reply_markup=markup)
         return
 
-    # Check Stock
+    update_balance(message.chat.id, total_cost, spent=True)
+    
     c.execute("SELECT id, link FROM links WHERE status='available' LIMIT ?", (qty,))
     rows = c.fetchall()
 
-    if len(rows) < qty:
-        bot.send_message(message.chat.id, "❌ *Out of Stock.* Please contact Admin.", parse_mode="Markdown")
-        return
-
-    # Deduct Balance & Update DB
-    update_balance(message.chat.id, total_cost, spent=True)
-    
     dispensed = []
     for row in rows:
         link_id, link_url = row[0], row[1]
         dispensed.append(link_url)
         c.execute("UPDATE links SET status='sold' WHERE id=?", (link_id,))
     
-    # Log Order
     c.execute("INSERT INTO orders (user_id, item) VALUES (?, ?)", (message.chat.id, f"{qty}x Gemini Advanced"))
     conn.commit()
 
-    # Deliver
     txt = "\n\n".join([f"🔗 {l}" for l in dispensed])
     bot.send_message(message.chat.id, f"✅ *Purchase Successful!*\n`${total_cost}` deducted from wallet.\n\nHere are your links:\n\n{txt}", parse_mode="Markdown")
 
@@ -327,4 +367,3 @@ class Dummy(BaseHTTPRequestHandler):
 
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8080))), Dummy).serve_forever(), daemon=True).start()
 bot.infinity_polling()
-
