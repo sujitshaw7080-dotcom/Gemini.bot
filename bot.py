@@ -1,6 +1,7 @@
 import os
 import time
 import sqlite3
+import uuid
 import threading
 import logging
 import traceback
@@ -454,12 +455,10 @@ def handle_wizard_input(message):
             except ValueError:
                 return bot.send_message(message.chat.id, "❌ Invalid quantity. Must be between 1 and 10.")
                 
-            # ATOMIC PURCHASE
             with db_lock:
                 try:
                     user = conn.execute("SELECT * FROM users WHERE tg_id=?", (message.from_user.id,)).fetchone()
                     prod = conn.execute("SELECT * FROM products WHERE id=? AND is_active=1", (prod_id,)).fetchone()
-                        *id=? AND is_active=1", (prod_id,)).fetchone()
                     
                     if not prod:
                         return bot.send_message(message.chat.id, "❌ Product unavailable.")
@@ -473,20 +472,16 @@ def handle_wizard_input(message):
                     if len(inv_items) < qty:
                         return bot.send_message(message.chat.id, f"❌ Not enough stock. Only {len(inv_items)} available.")
                         
-                    # Financials
                     new_balance = user['balance'] - total_cents
                     new_spent = user['total_spent'] + total_cents
                     conn.execute("UPDATE users SET balance=?, total_spent=? WHERE id=?", (new_balance, new_spent, user['id']))
                     
-                    # Ledger
                     conn.execute("INSERT INTO wallet_transactions (user_id, tx_type, amount, balance_before, balance_after, reference) VALUES (?, 'PURCHASE', ?, ?, ?, ?)",
                                  (user['id'], -total_cents, user['balance'], new_balance, f"Purchased {qty}x {prod['name']}"))
                                  
-                    # Order
-                    conn.execute("INSERT INTO orders (user_id, total_amount) VALUES (?, ?)", (user['id'], total_cents))
+                    conn.execute("orders (user_id, total_amount) VALUES (?, ?)", (user['id'], total_cents))
                     order_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
                     
-                    # Delivery & Inventory update
                     delivered = []
                     for item in inv_items:
                         res = conn.execute("UPDATE inventory SET status='SOLD', order_id=?, sold_at=CURRENT_TIMESTAMP WHERE id=? AND status='AVAILABLE'", (order_id, item['id']))
@@ -511,6 +506,11 @@ def handle_wizard_input(message):
                     
                     bot.send_message(message.chat.id, receipt, reply_markup=ui_customer_main())
                     
+                except Exception as e:
+                    conn.rollback()
+                    logging.error(f"Purchase Error: {traceback.format_exc()}")
+                    bot.send_message(message.chat.id, "⚠️ A safe transaction failure occurred. No funds were deducted. Please try again.")
+                                                                                   
                 except Exception as e:
                     conn.rollback()
                     logging.error(f"Purchase Error: {traceback.format_exc()}")
