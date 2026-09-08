@@ -176,7 +176,6 @@ def to_dollars(cents):
 
 def safe_html(text):
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
 # ============================================================
 # 🛡️ SECURITY & SESSION MANAGEMENT
 # ============================================================
@@ -433,9 +432,7 @@ def call_cus_account(call):
     )
     markup = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("⬅️ Back", callback_data="cus_main"))
     safe_edit(call.message, text, markup)
-
-
-# ============================================================
+                         # ============================================================
 # 🚨 MASTER MESSAGE ROUTER
 # ============================================================
 @bot.message_handler(func=lambda msg: get_wizard(msg.from_user.id) is not None)
@@ -479,7 +476,7 @@ def handle_wizard_input(message):
                     conn.execute("INSERT INTO wallet_transactions (user_id, tx_type, amount, balance_before, balance_after, reference) VALUES (?, 'PURCHASE', ?, ?, ?, ?)",
                                  (user['id'], -total_cents, user['balance'], new_balance, f"Purchased {qty}x {prod['name']}"))
                                  
-                    conn.execute("orders (user_id, total_amount) VALUES (?, ?)", (user['id'], total_cents))
+                    conn.execute("INSERT INTO orders (user_id, total_amount) VALUES (?, ?)", (user['id'], total_cents))
                     order_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
                     
                     delivered = []
@@ -506,11 +503,6 @@ def handle_wizard_input(message):
                     
                     bot.send_message(message.chat.id, receipt, reply_markup=ui_customer_main())
                     
-                except Exception as e:
-                    conn.rollback()
-                    logging.error(f"Purchase Error: {traceback.format_exc()}")
-                    bot.send_message(message.chat.id, "⚠️ A safe transaction failure occurred. No funds were deducted. Please try again.")
-                                                                                   
                 except Exception as e:
                     conn.rollback()
                     logging.error(f"Purchase Error: {traceback.format_exc()}")
@@ -710,9 +702,7 @@ def handle_wizard_input(message):
         logging.error(f"Wizard Error: {traceback.format_exc()}")
         set_wizard(message.from_user.id, None)
         bot.send_message(message.chat.id, "⚠️ An error occurred. State reset.")
-
-
-# ============================================================
+            # ============================================================
 # 👑 SECURE ADMIN CONTROL CENTER
 # ============================================================
 @bot.message_handler(func=lambda msg: msg.text and msg.text.strip().upper() == 'ADMIN')
@@ -745,7 +735,11 @@ def show_admin_panel(chat_id, tg_id, message_id=None):
         f"⏱ Session: ACTIVE"
     )
     if message_id:
-        safe_edit(types.Message(message_id, None, None, types.Chat(chat_id, 'private'), None, None, None), text, ui_admin_dashboard())
+        try:
+            bot.edit_message_text(text, chat_id, message_id, reply_markup=ui_admin_dashboard(), parse_mode="HTML")
+        except telebot.apihelper.ApiTelegramException as e:
+            if "message is not modified" not in str(e):
+                logging.error(f"Telegram API Error: {e}")
     else:
         bot.send_message(chat_id, text, reply_markup=ui_admin_dashboard())
 
@@ -823,7 +817,7 @@ def call_adm_pay_view(call):
         f"<b>Submitted:</b> {req['created_at'][:16]}\n\n"
         f"<i>Verify payment externally before proceeding.</i>"
     )
-        markup = types.InlineKeyboardMarkup(row_width=1)
+    markup = types.InlineKeyboardMarkup(row_width=1)
     markup.add(
         types.InlineKeyboardButton("✅ SAME AMOUNT RECEIVED", callback_data=f"adm_payact_same_{req['id']}"),
         types.InlineKeyboardButton("⚠️ LOWER AMOUNT RECEIVED", callback_data=f"adm_payact_part_{req['id']}"),
@@ -1012,7 +1006,7 @@ def call_adm_estock(call):
     with db_lock:
         prod = conn.execute("SELECT name, delivery_type FROM products WHERE id=?", (prod_id,)).fetchone()
         
-    set_wizard(call.from_user.id, f"adm_add_stock_{prod_id}")
+    set_wizard(call.from_user.id, f"ADM_ADD_STOCK_{prod_id}")
     markup = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("❌ Cancel", callback_data="adm_prod_dash"))
     
     instructions = "Paste items, one per line."
@@ -1057,3 +1051,4 @@ if __name__ == "__main__":
     logging.info("Startup validation passed. Booting master engine.")
     threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8080))), DummyHandler).serve_forever(), daemon=True).start()
     bot.infinity_polling(timeout=20, long_polling_timeout=15)
+        
