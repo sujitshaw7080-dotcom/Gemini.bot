@@ -29,7 +29,7 @@ SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "@SMTxbotsell / @XOYxW")
 USDT_BEP20_ADDRESS = os.getenv("USDT_BEP20_ADDRESS", "0x2F056615CfEd569ee217B3FcE1E4271d4c3Fdbd6")
 BINANCE_ID = os.getenv("BINANCE_ID", "1089715550")
 
-DATABASE_PATH = "store.db"
+DATABASE_PATH = "alex_store.db"
 
 # Initialize logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
