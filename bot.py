@@ -496,12 +496,13 @@ def handle_wizard_input(message):
                     
                     bot.send_message(message.chat.id, receipt, reply_markup=ui_customer_main())
                     
-                except Exception as e:
+                                except Exception as e:
                     conn.rollback()
                     logging.error(f"Purchase Error: {traceback.format_exc()}")
                     bot.send_message(message.chat.id, "⚠️ A safe transaction failure occurred. No funds were deducted. Please try again.")
 
-                elif state == "TOPUP_AMOUNT":
+        # This block is now perfectly aligned with the 'if' statement high above it
+        elif state == "TOPUP_AMOUNT":
             try:
                 amount_cents = to_cents(message.text)
                 if amount_cents < 10: raise ValueError
@@ -517,6 +518,7 @@ def handle_wizard_input(message):
             markup.add(types.InlineKeyboardButton("❌ Cancel", callback_data="cus_wallet"))
             bot.send_message(message.chat.id, f"💵 <b>Amount:</b> ${to_dollars(amount_cents)}\n\nSelect your payment method:", reply_markup=markup)
 
+     
         elif state.startswith("TOPUP_REF_"):
             parts = state.split('_')
             method = parts[2]
