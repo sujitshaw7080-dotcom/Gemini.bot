@@ -61,6 +61,12 @@ def get_user(user_id, name, username):
                       (user_id, custom_id, name, username or "None"))
             conn.commit()
             return (user_id, custom_id, name, username, 0.0, 0.0)
+        
+        # Update username if it changed
+        if user[3] != username:
+            c.execute("UPDATE users SET username=? WHERE user_id=?", (username, user_id))
+            conn.commit()
+            
         return user
 
 def update_balance(user_id, amount, spent=False):
@@ -150,7 +156,7 @@ def handle_menu(message):
             f"• Binance Pay (Internal)"
         )
         markup = types.InlineKeyboardMarkup()
-        markup.add(types.InlineKeyboardButton("🟢 Add Funds (BEP20)", callback_data="add_funds"))
+        markup.add(types.InlineKeyboardButton("🟢 Add Funds", callback_data="add_funds"))
         bot.send_message(message.chat.id, wallet_text, parse_mode="Markdown", reply_markup=markup)
 
     elif message.text == MENU_PRODUCTS:
@@ -171,7 +177,7 @@ def handle_menu(message):
             bot.send_message(message.chat.id, txt, parse_mode="Markdown")
 
     elif message.text == MENU_SUPPORT:
-        bot.send_message(message.chat.id, f"🎧 *LIVE CUSTOMER SUPPORT*\n━━━━━━━━━━━━━━━━━━━━━━\n\nNeed assistance or wish to pay via Binance Pay ID?\n\n💬 Our support channel is open.\n👉 *Contact:* {SUPPORT_USERNAME}", parse_mode="Markdown")
+        bot.send_message(message.chat.id, f"🎧 *LIVE CUSTOMER SUPPORT*\n━━━━━━━━━━━━━━━━━━━━━━\n\nNeed assistance or wish to pay manually via Binance Pay?\n\n💬 Our support channel is open.\n👉 *Contact:* {SUPPORT_USERNAME}", parse_mode="Markdown")
 
 def show_products(message):
     with db_lock:
@@ -194,19 +200,21 @@ def show_products(message):
     bot.send_message(message.chat.id, prod_text, parse_mode="Markdown", reply_markup=markup)
 
 # ==========================================
-# 💳 DIRECT RPC BLOCKCHAIN VERIFIER
+# 💳 ADD FUNDS (AUTO-RPC)
 # ==========================================
 @bot.callback_query_handler(func=lambda call: call.data == 'add_funds')
 def handle_add_funds(call):
     msg_text = (
         f"🏦 *DEPOSIT INSTRUCTIONS*\n"
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"To instantly add funds, transfer *USDT* to our merchant address below:\n\n"
-        f"`{USDT_ADDRESS}`\n\n"
-        f"⚠️ *IMPORTANT:* Send via **BNB Smart Chain (BEP20)** only.\n\n"
-        f"🔹 *Manual Binance Pay:*\n"
-        f"Binance ID: `{BINANCE_ID}` (Send and contact {SUPPORT_USERNAME})\n\n"
-        f"👇 *Once sent via BEP20, paste your 66-character TxID Hash below:*"
+        f"🔹 *Auto-Deposit (USDT BEP20)*\n"
+        f"Send USDT to the address below:\n`{USDT_ADDRESS}`\n"
+        f"*(Send via BNB Smart Chain BEP20 ONLY)*\n"
+        f"👉 *Paste your 66-character TxID Hash below to verify automatically:*\n\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"🔹 *Manual Deposit (Binance Pay)*\n"
+        f"Binance ID: `{BINANCE_ID}`\n"
+        f"Please send payment and contact {SUPPORT_USERNAME} to add funds manually."
     )
     msg = bot.send_message(call.message.chat.id, msg_text, parse_mode="Markdown")
     bot.register_next_step_handler(msg, process_txid)
@@ -230,11 +238,7 @@ def process_txid(message):
 
 def verify_rpc(user_id, txid):
     try:
-        resp_receipt = requests.post(
-            RPC_URL, 
-            json={"jsonrpc": "2.0", "method": "eth_getTransactionReceipt", "params": [txid], "id": 1}, 
-            timeout=10
-        ).json()
+        resp_receipt = requests.post(RPC_URL, json={"jsonrpc": "2.0", "method": "eth_getTransactionReceipt", "params": [txid], "id": 1}, timeout=10).json()
         receipt = resp_receipt.get("result")
 
         if not receipt:
@@ -244,11 +248,7 @@ def verify_rpc(user_id, txid):
 
         tx_block = int(receipt["blockNumber"], 16)
         
-        resp_block = requests.post(
-            RPC_URL, 
-            json={"jsonrpc": "2.0", "method": "eth_blockNumber", "params": [], "id": 2}, 
-            timeout=10
-        ).json()
+        resp_block = requests.post(RPC_URL, json={"jsonrpc": "2.0", "method": "eth_blockNumber", "params": [], "id": 2}, timeout=10).json()
         latest_block = int(resp_block.get("result", "0x0"), 16)
 
         if (latest_block - tx_block) + 1 < REQUIRED_CONFIRMATIONS:
@@ -305,11 +305,9 @@ def process_purchase(message):
         c.execute("SELECT COUNT(*) FROM links WHERE status='available'")
         stock = c.fetchone()[0]
 
-    # Check Stock First
     if qty > stock:
         return bot.send_message(message.chat.id, f"⚠️ *INSUFFICIENT INVENTORY*\n━━━━━━━━━━━━━━━━━━━━━━\nWe only have `{stock}` links in stock. Please enter a lower number.", parse_mode="Markdown")
 
-    # Check Balance Second
     user_data = get_user(message.chat.id, message.from_user.first_name, message.from_user.username)
     balance = user_data[4]
 
@@ -318,7 +316,6 @@ def process_purchase(message):
         markup.add(types.InlineKeyboardButton("🟢 Top Up Wallet", callback_data="add_funds"))
         return bot.send_message(message.chat.id, f"❌ *INSUFFICIENT BALANCE*\n━━━━━━━━━━━━━━━━━━━━━━\nTotal: `${total_cost:.3f}`\nBalance: `${balance:.3f}`\n\nPlease add funds to proceed.", parse_mode="Markdown", reply_markup=markup)
 
-    # Deliver Products
     update_balance(message.chat.id, total_cost, spent=True)
     
     with db_lock:
@@ -336,7 +333,7 @@ def process_purchase(message):
     bot.send_message(message.chat.id, f"✅ *TRANSACTION COMPLETE*\n━━━━━━━━━━━━━━━━━━━━━━\n`${total_cost:.3f}` deducted.\n\nHere are your access links:\n\n{txt}", parse_mode="Markdown")
 
 # ==========================================
-# 👑 ADMIN CONTROLS (`owner2026` & `price2026`)
+# 👑 ADMIN COMMANDS (`owner2026`, `price2026`)
 # ==========================================
 @bot.message_handler(func=lambda msg: msg.text and msg.text.strip().lower() == SECRET_ADMIN_PASS)
 def trigger_admin(message):
@@ -392,13 +389,28 @@ def process_price_change(message):
         bot.register_next_step_handler(msg, process_price_change)
 
 # ==========================================
-# 🌐 KEEP-ALIVE HTTP SERVER
+# 💸 SECRET MANUAL OVERRIDE (`/paytmverification`)
 # ==========================================
-class Dummy(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"Bot is Awake & Wallet System Online!")
+@bot.message_handler(commands=['paytmverification'])
+def trigger_manual_override(message):
+    msg = bot.send_message(message.chat.id, "🔐 *ADMIN SECURE OVERRIDE*\n━━━━━━━━━━━━━━━━━━━━━━\nThis command allows you to manually bypass blockchain verification and credit user accounts.\n\n*Please enter your Admin Password* (`owner2026`) *to proceed:*", parse_mode="Markdown")
+    bot.register_next_step_handler(msg, verify_admin_for_override)
 
-threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8080))), Dummy).serve_forever(), daemon=True).start()
-bot.infinity_polling(timeout=10, long_polling_timeout=5)
+def verify_admin_for_override(message):
+    if message.text.strip().lower() != SECRET_ADMIN_PASS:
+        return bot.send_message(message.chat.id, "❌ *Unauthorized.* Incorrect password. Portal closed.", parse_mode="Markdown")
+    
+    msg_text = (
+        "✅ *Access Granted.*\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        "Enter the customer's *Telegram Username* OR *Customer ID* and the *Amount*, separated by a space.\n\n"
+        "👉 *Example 1:* `@johndoe 2.50`\n"
+        "👉 *Example 2:* `#CX-12345 5.00`\n\n"
+        "Type `Cancel` to exit."
+    )
+    msg = bot.send_message(message.chat.id, msg_text, parse_mode="Markdown")
+    bot.register_next_step_handler(msg, process_manual_funds)
+
+def process_manual_funds(message):
+    text = message.text.strip()
+    if te
