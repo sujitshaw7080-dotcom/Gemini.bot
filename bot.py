@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 # ============================================================
 # ⚙️ CONFIGURATION & SECRETS
 # ============================================================
-BOT_TOKEN = os.getenv("BOT_TOKEN", "8996622386:AAGbtmPyuubsiNkV0V7n9xtnspElusHLSWQ")
+BOT_TOKEN = "8996622386:AAGbtmPyuubsiNkV0V7n9xtnspElusHLSWQ"
 
 # 🔐 USERNAME-BASED ADMIN AUTHENTICATION
 OWNER_USERNAME_AUTH = "smtxbotsell"
