@@ -496,7 +496,7 @@ def handle_wizard_input(message):
                     
                                         bot.send_message(message.chat.id, receipt, reply_markup=ui_customer_main())
                     
-                except Exception as e:
+            except Exception as e:
                     conn.rollback()
                     logging.error(f"Purchase Error: {traceback.format_exc()}")
                     bot.send_message(message.chat.id, "⚠️ A safe transaction failure occurred. No funds were deducted. Please try again.")
