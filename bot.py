@@ -492,15 +492,15 @@ def handle_wizard_input(message):
                     )
                     for d in delivered:
                         receipt += f"<code>{safe_html(d)}</code>\n\n"
-                    receipt += "━"*20 + "\nThank you for your purchase!"
+                                        receipt += "━"*20 + "\nThank you for your purchase!"
                     
-                                        bot.send_message(message.chat.id, receipt, reply_markup=ui_customer_main())
+                    bot.send_message(message.chat.id, receipt, reply_markup=ui_customer_main())
                     
-            except Exception as e:
+                except Exception as e:
                     conn.rollback()
                     logging.error(f"Purchase Error: {traceback.format_exc()}")
                     bot.send_message(message.chat.id, "⚠️ A safe transaction failure occurred. No funds were deducted. Please try again.")
-
+                            
         # This block is now perfectly aligned with the 'if' statement high above it
         elif state == "TOPUP_AMOUNT":
 
