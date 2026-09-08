@@ -411,6 +411,49 @@ def verify_admin_for_override(message):
     msg = bot.send_message(message.chat.id, msg_text, parse_mode="Markdown")
     bot.register_next_step_handler(msg, process_manual_funds)
 
-def process_manual_funds(message):
+def pdef process_manual_funds(message):
     text = message.text.strip()
-    if te
+    if text.lower() == 'cancel' or text in [MENU_PRODUCTS, MENU_WALLET, MENU_ORDERS, MENU_SUPPORT, MENU_PROFILE]:
+        return bot.send_message(message.chat.id, "🚪 Manual override cancelled.", reply_markup=main_menu())
+
+    try:
+        parts = text.split()
+        if len(parts) != 2:
+            raise ValueError("Invalid format")
+        
+        query = parts[0]
+        amount_to_add = float(parts[1])
+
+        if amount_to_add <= 0:
+            msg = bot.send_message(message.chat.id, "❌ Amount must be greater than 0. Try again:")
+            return bot.register_next_step_handler(msg, process_manual_funds)
+
+        with db_lock:
+            c = conn.cursor()
+            if query.startswith('#CX-'):
+                c.execute("SELECT user_id, username FROM users WHERE custom_id = ?", (query.upper(),))
+            else:
+                clean_username = query.replace('@', '')
+                c.execute("SELECT user_id, username FROM users WHERE LOWER(username) = LOWER(?)", (clean_username,))
+            row = c.fetchone()
+        
+        if not row:
+            msg = bot.send_message(message.chat.id, f"❌ User `{query}` not found in the database. Ensure they have started the bot at least once. Try again or type `Cancel`:", parse_mode="Markdown")
+            return bot.register_next_step_handler(msg, process_manual_funds)
+
+        target_user_id = row[0]
+        update_balance(target_user_id, amount_to_add, spent=False)
+
+        # Notify Admin
+        bot.send_message(message.chat.id, f"✅ *SUCCESS*\nBypassed verification and added `${amount_to_add:.3f}` to `{query}`'s digital wallet.", parse_mode="Markdown", reply_markup=main_menu())
+        
+        # Notify Customer automatically
+        try:
+            bot.send_message(target_user_id, f"🎉 *FUNDS SECURED (ADMIN CREDIT)*\n━━━━━━━━━━━━━━━━━━━━━━\n✅ `${amount_to_add:.3f}` has been credited to your wallet by the Admin. You are now ready to shop!", parse_mode="Markdown")
+        except Exception:
+            pass # Fails silently if the user blocked the bot
+
+    except ValueError:
+        msg = bot.send_message(message.chat.id, "❌ Invalid format. Please enter exactly like: `@username 5.50`\nOr type `Cancel`:")
+        bot.register_next_step_handler(msg, process_manual_funds)
+        
