@@ -501,13 +501,13 @@ def handle_wizard_input(message):
                     logging.error(f"Purchase Error: {traceback.format_exc()}")
                     bot.send_message(message.chat.id, "⚠️ A safe transaction failure occurred. No funds were deducted. Please try again.")
 
-        elif state == "TOPUP_AMOUNT":
+                elif state == "TOPUP_AMOUNT":
             try:
                 amount_cents = to_cents(message.text)
-                if amount_cents < 100: raise ValueError
+                if amount_cents < 10: raise ValueError
             except ValueError:
-                return bot.send_message(message.chat.id, "❌ Invalid amount. Minimum is $1.00 (enter as 1.00). Try again:")
-            
+                return bot.send_message(message.chat.id, "❌ Invalid amount. Minimum is $0.10 (enter as 0.10). Try again:")
+
             set_wizard(message.from_user.id, "TOPUP_METHOD", amount_cents)
             markup = types.InlineKeyboardMarkup(row_width=2)
             markup.add(
