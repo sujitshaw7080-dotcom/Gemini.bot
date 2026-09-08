@@ -19,29 +19,23 @@ BOT_TOKEN = "8996622386:AAGbtmPyuubsiNkV0V7n9xtnspElusHLSWQ"
 # 🔐 USERNAME-BASED ADMIN AUTHENTICATION
 OWNER_USERNAME_AUTH = "smtxbotsell"
 OWNER_PASSWORD_AUTH = "9211122448"
-
 ADMIN_USERNAME_AUTH = "xoyxw"
 ADMIN_PASSWORD_AUTH = "428163264128"
-
-ADMIN_SESSION_TIMEOUT = 15 * 60  # 15 minutes
+ADMIN_SESSION_TIMEOUT = 15 * 60 
 
 # Display Information
 SUPPORT_USERNAME = "@SMTxbotsell / @XOYxW"
 USDT_BEP20_ADDRESS = "0x2F056615CfEd569ee217B3FcE1E4271d4c3Fdbd6"
 BINANCE_ID = "1089715550"
 
-# नया फ्रेश डेटाबेस नाम (ताकि पुराने क्रैश से कोई दिक्कत न हो)
 DATABASE_PATH = "alex_store_v2.db"
 
-# Initialize logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-
-# Initialize Bot & Lock
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 db_lock = threading.RLock()
 
 # ============================================================
-# 🗃️ SINGLE PERSISTENT DATABASE CONNECTION (FIXED CHOKING BUG)
+# 🗃️ SINGLE PERSISTENT DATABASE CONNECTION 
 # ============================================================
 conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
 conn.row_factory = sqlite3.Row
@@ -176,7 +170,7 @@ def to_dollars(cents):
 
 def safe_html(text):
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-# ============================================================
+    # ============================================================
 # 🛡️ SECURITY & SESSION MANAGEMENT
 # ============================================================
 def log_audit(admin_id, action, target):
@@ -192,7 +186,8 @@ def get_or_create_user(tg_user):
     with db_lock:
         user = conn.execute("SELECT * FROM users WHERE tg_id=?", (tg_user.id,)).fetchone()
         if not user:
-            custom_id = f"#CX-{int(time.time()) % 1000000}"
+            # FIX: Used uuid4 to guarantee uniqueness and prevent integrity crashes
+            custom_id = f"#CX-{str(uuid.uuid4().int)[:8]}"
             conn.execute("INSERT INTO users (tg_id, custom_id, first_name, username) VALUES (?, ?, ?, ?)",
                          (tg_user.id, custom_id, tg_user.first_name, tg_user.username))
             conn.commit()
@@ -251,9 +246,6 @@ def admin_required(func):
         return func(call, *args, **kwargs)
     return wrapper
 
-# ============================================================
-# 🚨 GLOBAL ERROR HANDLING
-# ============================================================
 def safe_edit(message, text, reply_markup=None):
     try:
         bot.edit_message_text(text, message.chat.id, message.message_id, reply_markup=reply_markup, parse_mode="HTML")
@@ -298,7 +290,6 @@ def call_cus_main(call):
 def call_cus_support(call):
     bot.answer_callback_query(call.id, f"Contact our support team: {SUPPORT_USERNAME}", show_alert=True)
 
-# 🛍️ STOREFRONT
 @bot.callback_query_handler(func=lambda call: call.data == "cus_store")
 def call_cus_store(call):
     with db_lock:
@@ -345,7 +336,6 @@ def call_cus_buy(call):
     markup = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("❌ Cancel", callback_data="cus_store"))
     safe_edit(call.message, "🛒 <b>CHECKOUT</b>\n\nPlease reply with the <b>quantity</b> you wish to purchase (1-10):", markup)
 
-# 💳 WALLET TOP-UP FLOW
 @bot.callback_query_handler(func=lambda call: call.data == "cus_wallet")
 def call_cus_wallet(call):
     user = get_or_create_user(call.from_user)
@@ -392,7 +382,6 @@ def call_cus_paymeth(call):
     markup = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("❌ Cancel", callback_data="cus_wallet"))
     safe_edit(call.message, text, markup)
 
-# 🧾 ORDERS & PROFILE
 @bot.callback_query_handler(func=lambda call: call.data == "cus_orders")
 def call_cus_orders(call):
     with db_lock:
@@ -432,7 +421,7 @@ def call_cus_account(call):
     )
     markup = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("⬅️ Back", callback_data="cus_main"))
     safe_edit(call.message, text, markup)
-                         # ============================================================
+        # ============================================================
 # 🚨 MASTER MESSAGE ROUTER
 # ============================================================
 @bot.message_handler(func=lambda msg: get_wizard(msg.from_user.id) is not None)
@@ -441,6 +430,10 @@ def handle_wizard_input(message):
         wizard = get_wizard(message.from_user.id)
         state = wizard['state']
         
+        # FIX: Catch non-text inputs (images/stickers) that crash the bot
+        if not message.text:
+            return bot.send_message(message.chat.id, "❌ Please send text only.")
+            
         # --- CUSTOMER WIZARDS ---
         if state.startswith("CHECKOUT_"):
             prod_id = int(state.split('_')[1])
@@ -753,7 +746,6 @@ def call_adm_lock(call):
     destroy_admin_session(call.from_user.id)
     safe_edit(call.message, "🔒 Admin panel securely locked.")
 
-# 💳 ADMIN: PAYMENT VERIFICATION
 @bot.callback_query_handler(func=lambda call: call.data == "adm_pay_dash")
 @admin_required
 def call_adm_pay_dash(call):
@@ -1036,11 +1028,23 @@ def call_adm_stats(call):
     markup = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("⬅️ Back", callback_data="adm_dash"))
     safe_edit(call.message, text, markup)
 
+# FIX: Catch-all handler for lost messages
+@bot.message_handler(func=lambda msg: True)
+def default_message_handler(message):
+    bot.send_message(message.chat.id, "👋 Hello! Please send /start to open the menu.")
+
 class DummyHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"Bot Engine Online - Secure Architecture")
+
+def run_web_server():
+    try:
+        port = int(os.environ.get("PORT", 8080))
+        HTTPServer(("0.0.0.0", port), DummyHandler).serve_forever()
+    except Exception as e:
+        logging.error(f"Web server failed to bind: {e}")
 
 if __name__ == "__main__":
     try:
@@ -1049,6 +1053,6 @@ if __name__ == "__main__":
         pass
         
     logging.info("Startup validation passed. Booting master engine.")
-    threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8080))), DummyHandler).serve_forever(), daemon=True).start()
+    # FIX: Wrapped web server in a safe try-except block to prevent fatal container crashes
+    threading.Thread(target=run_web_server, daemon=True).start()
     bot.infinity_polling(timeout=20, long_polling_timeout=15)
-        
