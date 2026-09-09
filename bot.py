@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 # ============================================================
 # ⚙️ CONFIGURATION & SECRETS
 # ============================================================
-BOT_TOKEN = "8996622386:AAGbtmPyuubsiNkV0V7n9xtnspElusHLSWQ"
+BOT_TOKEN = "8971279331:AAGPVQ1IusX-ZkibD6yEkal3qdF9k3I9bTY"
 
 # 🔐 USERNAME-BASED ADMIN AUTHENTICATION
 OWNER_USERNAME_AUTH = "smtxbotsell"
