@@ -170,7 +170,7 @@ def to_dollars(cents):
 
 def safe_html(text):
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    # ============================================================
+# ============================================================
 # 🛡️ SECURITY & SESSION MANAGEMENT
 # ============================================================
 def log_audit(admin_id, action, target):
@@ -421,7 +421,7 @@ def call_cus_account(call):
     )
     markup = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("⬅️ Back", callback_data="cus_main"))
     safe_edit(call.message, text, markup)
-        # ============================================================
+# ============================================================
 # 🚨 MASTER MESSAGE ROUTER
 # ============================================================
 @bot.message_handler(func=lambda msg: get_wizard(msg.from_user.id) is not None)
@@ -492,7 +492,7 @@ def handle_wizard_input(message):
                     )
                     for d in delivered:
                         receipt += f"<code>{safe_html(d)}</code>\n\n"
-                                        receipt += "━"*20 + "\nThank you for your purchase!"
+                    receipt += "━"*20 + "\nThank you for your purchase!"
                     
                     bot.send_message(message.chat.id, receipt, reply_markup=ui_customer_main())
                     
@@ -500,16 +500,14 @@ def handle_wizard_input(message):
                     conn.rollback()
                     logging.error(f"Purchase Error: {traceback.format_exc()}")
                     bot.send_message(message.chat.id, "⚠️ A safe transaction failure occurred. No funds were deducted. Please try again.")
-                            
-        # This block is now perfectly aligned with the 'if' statement high above it
-        elif state == "TOPUP_AMOUNT":
 
+        elif state == "TOPUP_AMOUNT":
             try:
                 amount_cents = to_cents(message.text)
-                if amount_cents < 10: raise ValueError
+                if amount_cents < 1: raise ValueError
             except ValueError:
-                return bot.send_message(message.chat.id, "❌ Invalid amount. Minimum is $0.10 (enter as 0.10). Try again:")
-
+                return bot.send_message(message.chat.id, "❌ Invalid amount. Minimum is $1.00 (enter as 1.00). Try again:")
+            
             set_wizard(message.from_user.id, "TOPUP_METHOD", amount_cents)
             markup = types.InlineKeyboardMarkup(row_width=2)
             markup.add(
@@ -519,7 +517,6 @@ def handle_wizard_input(message):
             markup.add(types.InlineKeyboardButton("❌ Cancel", callback_data="cus_wallet"))
             bot.send_message(message.chat.id, f"💵 <b>Amount:</b> ${to_dollars(amount_cents)}\n\nSelect your payment method:", reply_markup=markup)
 
-     
         elif state.startswith("TOPUP_REF_"):
             parts = state.split('_')
             method = parts[2]
@@ -698,7 +695,7 @@ def handle_wizard_input(message):
         logging.error(f"Wizard Error: {traceback.format_exc()}")
         set_wizard(message.from_user.id, None)
         bot.send_message(message.chat.id, "⚠️ An error occurred. State reset.")
-            # ============================================================
+    # ============================================================
 # 👑 SECURE ADMIN CONTROL CENTER
 # ============================================================
 @bot.message_handler(func=lambda msg: msg.text and msg.text.strip().upper() == 'ADMIN')
@@ -1059,3 +1056,4 @@ if __name__ == "__main__":
     # FIX: Wrapped web server in a safe try-except block to prevent fatal container crashes
     threading.Thread(target=run_web_server, daemon=True).start()
     bot.infinity_polling(timeout=20, long_polling_timeout=15)
+        
