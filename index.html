@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Colour Predict – Telegram Mini App</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            bg: '#0b0f19',
+            card: '#121826',
+            accent: '#6366f1',
+            red: '#ef4444',
+            green: '#22c55e'
+          }
+        }
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body class="bg-bg text-white min-h-screen font-sans antialiased">
+  <!-- Age Gate -->
+  <div id="age-gate" class="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4 hidden">
+    <div class="bg-card rounded-2xl p-6 max-w-sm w-full text-center border border-white/10">
+      <h2 class="text-xl font-bold mb-2">18+ Only</h2>
+      <p class="text-gray-400 text-sm mb-6">This is a real-money prediction game. You must be 18 or older to continue.</p>
+      <button onclick="acceptAge()" class="w-full py-3 rounded-xl bg-accent font-semibold">I am 18+</button>
+      <p class="text-xs text-gray-500 mt-4">Play responsibly. Gambling involves risk.</p>
+    </div>
+  </div>
+
+  <!-- App Shell -->
+  <div id="app" class="max-w-lg mx-auto min-h-screen flex flex-col">
+    <!-- Header -->
+    <header class="sticky top-0 z-40 bg-bg/80 backdrop-blur border-b border-white/5 px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center font-bold text-sm">CP</div>
+        <span class="font-semibold">Colour Predict</span>
+      </div>
+      <div id="balance-display" class="text-right">
+        <div class="text-xs text-gray-400">Balance</div>
+        <div class="font-bold text-green-400" id="balance-value">₹0.00</div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 p-4 pb-24" id="main-content">
+      <!-- Landing / Login -->
+      <section id="view-landing" class="space-y-6">
+        <div class="text-center pt-6">
+          <h1 class="text-3xl font-bold bg-gradient-to-r from-indigo-400 to-pink-400 bg-clip-text text-transparent">Predict & Win</h1>
+          <p class="text-gray-400 mt-2 text-sm">Real-time colour & number prediction</p>
+        </div>
+
+        <div class="bg-card/60 backdrop-blur rounded-2xl p-4 border border-white/5">
+          <div class="text-xs text-gray-400 mb-2">Live results</div>
+          <div id="ticker" class="flex gap-2 overflow-x-auto pb-1 text-sm"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div class="bg-card rounded-xl p-4 border border-white/5 text-center">
+            <div class="text-2xl font-bold text-red-400">1.96x</div>
+            <div class="text-xs text-gray-400 mt-1">Colour Mode</div>
+          </div>
+          <div class="bg-card rounded-xl p-4 border border-white/5 text-center">
+            <div class="text-2xl font-bold text-amber-400">6.45x</div>
+            <div class="text-xs text-gray-400 mt-1">Number Mode</div>
+          </div>
+        </div>
+
+        <div class="space-y-3 text-sm text-gray-300">
+          <div class="flex gap-3 items-start">
+            <span class="bg-accent/20 text-accent w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold">1</span>
+            <div>Login with Telegram</div>
+          </div>
+          <div class="flex gap-3 items-start">
+            <span class="bg-accent/20 text-accent w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold">2</span>
+            <div>Add funds (UPI / USDT)</div>
+          </div>
+          <div class="flex gap-3 items-start">
+            <span class="bg-accent/20 text-accent w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold">3</span>
+            <div>Predict & win instantly</div>
+          </div>
+        </div>
+
+        <button id="btn-login" onclick="loginWithTelegram()" class="w-full py-4 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 font-bold text-lg shadow-lg shadow-indigo-500/30">
+          Login with Telegram
+        </button>
+
+        <p class="text-center text-xs text-gray-500">18+ · Play responsibly · Instant payouts</p>
+      </section>
+
+      <!-- Game View -->
+      <section id="view-game" class="hidden space-y-4">
+        <!-- Round header -->
+        <div class="bg-card rounded-2xl p-4 border border-white/5">
+          <div class="flex justify-between items-center mb-3">
+            <div>
+              <div class="text-xs text-gray-400">Period</div>
+              <div id="period-id" class="font-mono font-semibold">—</div>
+            </div>
+            <div id="status-badge" class="px-3 py-1 rounded-full text-xs font-bold bg-green-500/20 text-green-400">OPEN</div>
+          </div>
+          <div class="flex items-center justify-center gap-4">
+            <div id="countdown" class="text-4xl font-bold tabular-nums">00:00</div>
+          </div>
+          <div class="mt-2 h-1.5 bg-white/5 rounded-full overflow-hidden">
+            <div id="progress-bar" class="h-full bg-accent transition-all duration-1000" style="width:100%"></div>
+          </div>
+        </div>
+
+        <!-- Mode tabs -->
+        <div class="flex gap-2">
+          <button onclick="setMode('COLOR')" id="tab-color" class="flex-1 py-2 rounded-xl font-semibold bg-accent text-white">Colour</button>
+          <button onclick="setMode('NUMBER')" id="tab-number" class="flex-1 py-2 rounded-xl font-semibold bg-white/5 text-gray-400">Number</button>
+        </div>
+
+        <!-- Colour Panel -->
+        <div id="panel-color" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <button onclick="selectOutcome('RED')" id="btn-red" class="relative h-28 rounded-2xl bg-red-600/20 border-2 border-red-500/50 flex flex-col items-center justify-center active:scale-95 transition">
+              <span class="text-2xl font-bold text-red-400">RED</span>
+              <span class="text-xs text-red-300/80">1.96x</span>
+              <div id="pool-red" class="absolute bottom-2 left-2 right-2 text-[10px] text-red-300/60">0%</div>
+            </button>
+            <button onclick="selectOutcome('GREEN')" id="btn-green" class="relative h-28 rounded-2xl bg-green-600/20 border-2 border-green-500/50 flex flex-col items-center justify-center active:scale-95 transition">
+              <span class="text-2xl font-bold text-green-400">GREEN</span>
+              <span class="text-xs text-green-300/80">1.96x</span>
+              <div id="pool-green" class="absolute bottom-2 left-2 right-2 text-[10px] text-green-300/60">0%</div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Number Panel -->
+        <div id="panel-number" class="hidden">
+          <div class="grid grid-cols-4 gap-2" id="number-grid"></div>
+        </div>
+
+        <!-- Chips -->
+        <div class="flex flex-wrap gap-2 justify-center" id="chip-selector">
+          <button onclick="setChip(10)" class="chip px-4 py-2 rounded-full bg-white/5 border border-white/10 text-sm" data-v="10">10</button>
+          <button onclick="setChip(50)" class="chip px-4 py-2 rounded-full bg-white/5 border border-white/10 text-sm" data-v="50">50</button>
+          <button onclick="setChip(100)" class="chip px-4 py-2 rounded-full bg-accent border border-accent text-sm" data-v="100">100</button>
+          <button onclick="setChip(500)" class="chip px-4 py-2 rounded-full bg-white/5 border border-white/10 text-sm" data-v="500">500</button>
+          <button onclick="setChip(1000)" class="chip px-4 py-2 rounded-full bg-white/5 border border-white/10 text-sm" data-v="1000">1K</button>
+        </div>
+
+        <button id="btn-place-bet" onclick="placeBet()" class="w-full py-4 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 font-bold disabled:opacity-40" disabled>
+          Select colour / number
+        </button>
+
+        <div id="my-bets-current" class="text-sm text-gray-400"></div>
+      </section>
+
+      <!-- Wallet View -->
+      <section id="view-wallet" class="hidden space-y-4">
+        <h2 class="text-xl font-bold">Wallet</h2>
+        <div class="bg-card rounded-2xl p-5 border border-white/5 text-center">
+          <div class="text-sm text-gray-400">Available Balance</div>
+          <div class="text-3xl font-bold text-green-400 mt-1" id="wallet-balance">₹0.00</div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <button onclick="showDeposit()" class="py-3 rounded-xl bg-green-600/20 border border-green-500/40 text-green-400 font-semibold">Deposit</button>
+          <button onclick="showWithdraw()" class="py-3 rounded-xl bg-red-600/20 border border-red-500/40 text-red-400 font-semibold">Withdraw</button>
+        </div>
+
+        <div id="wallet-form" class="hidden bg-card rounded-2xl p-4 border border-white/5 space-y-3"></div>
+
+        <h3 class="font-semibold text-sm text-gray-400 mt-4">Recent Transactions</h3>
+        <div id="tx-list" class="space-y-2 text-sm"></div>
+      </section>
+
+      <!-- History View -->
+      <section id="view-history" class="hidden space-y-4">
+        <h2 class="text-xl font-bold">My Bets</h2>
+        <div id="history-list" class="space-y-2"></div>
+      </section>
+
+      <!-- Support View (users) -->
+      <section id="view-support" class="hidden space-y-4">
+        <h2 class="text-xl font-bold">Support</h2>
+        <p class="text-xs text-gray-400">Contact admin/support for deposit issues, refunds, or account help.</p>
+        <div id="support-list" class="space-y-2 text-sm"></div>
+        <div class="bg-card rounded-xl p-4 border border-white/5 space-y-2">
+          <div class="font-semibold text-sm">New ticket</div>
+          <input id="sup-subject" placeholder="Subject (e.g. Deposit not credited)" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm" />
+          <textarea id="sup-message" rows="3" placeholder="Describe the issue, UTR, amount, Telegram ID…" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"></textarea>
+          <button onclick="createTicket()" class="w-full py-2 rounded-lg bg-accent font-semibold text-sm">Send to Support</button>
+        </div>
+        <div id="support-thread" class="hidden space-y-2"></div>
+      </section>
+
+      <!-- Admin View -->
+      <section id="view-admin" class="hidden space-y-4">
+        <h2 class="text-xl font-bold">Admin / Support</h2>
+        <div id="admin-dashboard" class="grid grid-cols-2 gap-3 text-sm"></div>
+        <div class="flex gap-2">
+          <button onclick="downloadBackup()" class="flex-1 py-3 rounded-xl bg-accent font-semibold text-sm">Download Backup</button>
+        </div>
+        <div class="bg-card rounded-xl p-4 border border-white/5">
+          <div class="text-sm font-semibold mb-2">Restore Backup</div>
+          <input type="file" id="backup-file" accept=".json" class="text-xs mb-2" />
+          <button onclick="restoreBackup()" class="w-full py-2 rounded-lg bg-white/10 text-sm">Restore Now</button>
+        </div>
+        <div id="admin-pending" class="space-y-2 text-sm"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Nav -->
+    <nav id="bottom-nav" class="fixed bottom-0 left-0 right-0 max-w-lg mx-auto bg-card/90 backdrop-blur border-t border-white/5 flex justify-around py-2 hidden">
+      <button onclick="showView('game')" class="nav-btn flex flex-col items-center gap-0.5 px-3 py-1 text-xs text-gray-400" data-view="game">
+        <span class="text-lg">🎮</span> Play
+      </button>
+      <button onclick="showView('wallet')" class="nav-btn flex flex-col items-center gap-0.5 px-3 py-1 text-xs text-gray-400" data-view="wallet">
+        <span class="text-lg">💰</span> Wallet
+      </button>
+      <button onclick="showView('history')" class="nav-btn flex flex-col items-center gap-0.5 px-3 py-1 text-xs text-gray-400" data-view="history">
+        <span class="text-lg">📜</span> History
+      </button>
+      <button onclick="showView('support')" class="nav-btn flex flex-col items-center gap-0.5 px-3 py-1 text-xs text-gray-400" data-view="support">
+        <span class="text-lg">💬</span> Help
+      </button>
+      <button onclick="showView('admin')" id="nav-admin" class="nav-btn hidden flex flex-col items-center gap-0.5 px-3 py-1 text-xs text-gray-400" data-view="admin">
+        <span class="text-lg">⚙️</span> Admin
+      </button>
+    </nav>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-white text-black text-sm font-medium shadow-lg opacity-0 transition pointer-events-none"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
