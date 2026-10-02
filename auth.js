@@ -1,160 +1,111 @@
-const jwt = require('jsonwebtoken');
+const express = require('express');
+const router = express.Router();
 const db = require('../utils/db');
-const { validateInitData } = require('../utils/telegramAuth');
+const { validateInitData, validateLoginWidget } = require('../utils/telegramAuth');
+const { signToken, requireAuth } = require('../middleware/auth');
+const { generateId, nowISO } = require('../utils/helpers');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
-const ADMIN_ID = String(process.env.ADMIN_TELEGRAM_ID || '');
-
-function signToken(userId, telegramId) {
-  return jwt.sign(
-    { userId, telegramId },
-    JWT_SECRET,
-    { expiresIn: '7d' }
-  );
-}
-
-function verifyToken(token) {
+// POST /api/auth/telegram
+// Body: { initData }  OR  Login Widget payload
+router.post('/telegram', (req, res) => {
   try {
-    return jwt.verify(token, JWT_SECRET);
-  } catch {
-    return null;
-  }
-}
+    const botToken = process.env.BOT_TOKEN;
+    if (!botToken) return res.status(500).json({ error: 'Bot not configured' });
 
-function getTelegramIdFromRequest(req) {
-  const initData = req.headers['x-telegram-init-data'] || req.body?.initData;
-  if (initData) {
-    const data = validateInitData(initData, process.env.BOT_TOKEN);
-    if (data?.telegramId) return data.telegramId;
-  }
-  const token =
-    req.cookies?.token ||
-    (req.headers.authorization || '').replace('Bearer ', '');
-  if (token) {
-    const payload = verifyToken(token);
-    if (payload?.telegramId) return String(payload.telegramId);
-  }
-  return null;
-}
+    let userData = null;
 
-function getStaffByTelegramId(telegramId) {
-  if (!telegramId) return null;
-  if (String(telegramId) === ADMIN_ID) {
-    return {
-      telegram_id: ADMIN_ID,
-      role: 'SUPER',
-      permissions: ['*'],
-      is_active: 1,
-      name: 'Owner'
-    };
-  }
-  return db.prepare(
-    'SELECT * FROM staff WHERE telegram_id = ? AND is_active = 1'
-  ).get(String(telegramId));
-}
-
-function hasPermission(staff, perm) {
-  if (!staff) return false;
-  if (staff.role === 'SUPER' || (staff.permissions && staff.permissions.includes('*'))) return true;
-  let perms = staff.permissions;
-  if (typeof perms === 'string') {
-    try { perms = JSON.parse(perms); } catch { perms = []; }
-  }
-  return Array.isArray(perms) && perms.includes(perm);
-}
-
-function requireAuth(req, res, next) {
-  const token =
-    req.cookies?.token ||
-    (req.headers.authorization || '').replace('Bearer ', '');
-
-  if (!token) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-
-  const payload = verifyToken(token);
-  if (!payload) {
-    return res.status(401).json({ error: 'Invalid token' });
-  }
-
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(payload.userId);
-  if (!user || user.status === 'BANNED') {
-    return res.status(401).json({ error: 'User not found or banned' });
-  }
-
-  req.user = user;
-  req.telegramId = payload.telegramId;
-  next();
-}
-
-/** Full owner only (env ADMIN_TELEGRAM_ID) */
-function requireAdmin(req, res, next) {
-  const telegramId = getTelegramIdFromRequest(req);
-  if (telegramId && String(telegramId) === ADMIN_ID) {
-    req.adminTelegramId = telegramId;
-    req.staff = getStaffByTelegramId(telegramId);
-    req.isSuperAdmin = true;
-    return next();
-  }
-  return res.status(403).json({ error: 'Admin access required' });
-}
-
-/**
- * Owner OR active support staff.
- * Optional: requirePermission('deposits') via route wrapper.
- */
-function requireStaff(requiredPerm) {
-  return (req, res, next) => {
-    const telegramId = getTelegramIdFromRequest(req);
-    if (!telegramId) return res.status(403).json({ error: 'Staff access required' });
-
-    const staff = getStaffByTelegramId(telegramId);
-    if (!staff || !staff.is_active) {
-      return res.status(403).json({ error: 'Staff access required' });
+    if (req.body.initData) {
+      userData = validateInitData(req.body.initData, botToken);
+    } else if (req.body.id && req.body.hash) {
+      userData = validateLoginWidget(req.body, botToken);
     }
 
-    if (requiredPerm && !hasPermission(staff, requiredPerm)) {
-      return res.status(403).json({ error: 'Missing permission: ' + requiredPerm });
+    if (!userData) {
+      return res.status(401).json({ error: 'Invalid Telegram data' });
     }
 
-    req.adminTelegramId = telegramId;
-    req.staff = staff;
-    req.isSuperAdmin = staff.role === 'SUPER';
-    next();
-  };
-}
+    // Upsert user
+    let user = db.prepare('SELECT * FROM users WHERE telegram_id = ?').get(userData.telegramId);
 
-function optionalAuth(req, res, next) {
-  const token =
-    req.cookies?.token ||
-    (req.headers.authorization || '').replace('Bearer ', '');
+    if (!user) {
+      const id = generateId();
+      db.prepare(`
+        INSERT INTO users (id, telegram_id, username, first_name, last_name, avatar_url, last_login_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        userData.telegramId,
+        userData.username,
+        userData.firstName,
+        userData.lastName,
+        userData.avatarUrl,
+        nowISO()
+      );
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    } else {
+      db.prepare(`
+        UPDATE users SET
+          username = ?, first_name = ?, last_name = ?, avatar_url = ?, last_login_at = ?
+        WHERE id = ?
+      `).run(
+        userData.username,
+        userData.firstName,
+        userData.lastName,
+        userData.avatarUrl,
+        nowISO(),
+        user.id
+      );
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    }
 
-  if (token) {
-    const payload = verifyToken(token);
-    if (payload) {
-      const user = db.prepare('SELECT * FROM users WHERE id = ?').get(payload.userId);
-      if (user && user.status !== 'BANNED') {
-        req.user = user;
-        req.telegramId = payload.telegramId;
+    if (user.status === 'BANNED') {
+      return res.status(403).json({ error: 'Account banned' });
+    }
+
+    const token = signToken(user.id, user.telegram_id);
+
+    res.cookie('token', token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 7 * 24 * 60 * 60 * 1000
+    });
+
+    res.json({
+      success: true,
+      token,
+      user: {
+        id: user.id,
+        telegramId: user.telegram_id,
+        username: user.username,
+        firstName: user.first_name,
+        balance: user.balance,
+        status: user.status
       }
-    }
+    });
+  } catch (err) {
+    console.error('Auth error:', err);
+    res.status(500).json({ error: 'Auth failed' });
   }
-  next();
-}
+});
 
-function isStaffTelegramId(telegramId) {
-  return !!getStaffByTelegramId(telegramId);
-}
+router.get('/me', requireAuth, (req, res) => {
+  res.json({
+    id: req.user.id,
+    telegramId: req.user.telegram_id,
+    username: req.user.username,
+    firstName: req.user.first_name,
+    lastName: req.user.last_name,
+    avatarUrl: req.user.avatar_url,
+    balance: req.user.balance,
+    bonusBalance: req.user.bonus_balance,
+    status: req.user.status
+  });
+});
 
-module.exports = {
-  signToken,
-  verifyToken,
-  requireAuth,
-  requireAdmin,
-  requireStaff,
-  optionalAuth,
-  getStaffByTelegramId,
-  hasPermission,
-  isStaffTelegramId,
-  ADMIN_ID
-};
+router.post('/logout', (req, res) => {
+  res.clearCookie('token');
+  res.json({ success: true });
+});
+
+module.exports = router;
