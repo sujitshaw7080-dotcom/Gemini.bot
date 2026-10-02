@@ -9,20 +9,26 @@ const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
 
-// Init DB early
-require('./db');
+// Init DB early — db.js is now in src/utils/
+require('./utils/db');
 
-const authRoutes = require('./Auth1');
-const gameRoutes = require('./game');
-const walletRoutes = require('./wallet');
-const adminRoutes = require('./admin');
-const supportRoutes = require('./support');
-const { startWorker, setSocketIO } = require('./roundWorker');
-const { startBot } = require('./telegramBot');
-const { autoRestoreIfEmpty } = require('./backup');
+// Routes — now in src/routes/
+const authRoutes    = require('./routes/Auth1');
+const gameRoutes    = require('./routes/game');
+const walletRoutes  = require('./routes/wallet');
+const adminRoutes   = require('./routes/admin');
+const supportRoutes = require('./routes/support');
+
+// Services — now in src/services/
+const { startWorker, setSocketIO } = require('./services/roundWorker');
+const { startBot }                  = require('./services/telegramBot');
+const { autoRestoreIfEmpty }        = require('./services/backup');
 
 const app = express();
 const server = http.createServer(app);
+
+// Render sits behind a proxy — needed for correct IPs on rate limiting
+app.set('trust proxy', 1);
 
 const io = new Server(server, {
   cors: {
@@ -33,7 +39,13 @@ const io = new Server(server, {
 
 setSocketIO(io);
 
-app.use(helmet({ contentSecurityPolicy: false }));
+// frameguard: false → allows the app to be embedded in Telegram's Mini App iframe
+app.use(helmet({
+  contentSecurityPolicy: false,
+  crossOriginEmbedderPolicy: false,
+  frameguard: false,
+}));
+
 app.use(cors({
   origin: process.env.ALLOWED_ORIGINS?.split(',') || true,
   credentials: true
@@ -48,25 +60,30 @@ app.use('/api/', rateLimit({
   standardHeaders: true
 }));
 
-// Flat layout: index.html, app.js, app.css in same folder as server.js
-app.use(express.static(__dirname));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-// Also map /js and /css for old paths
-app.use('/js', express.static(__dirname));
-app.use('/css', express.static(__dirname));
+// Static files — now served from public/ (one level up from src/)
+const PUBLIC_DIR  = path.join(__dirname, '..', 'public');
+const UPLOADS_DIR = path.join(__dirname, '..', 'uploads');
 
-app.use('/api/auth', authRoutes);
-app.use('/api/game', gameRoutes);
-app.use('/api/wallet', walletRoutes);
-app.use('/api/admin', adminRoutes);
+app.use(express.static(PUBLIC_DIR));
+app.use('/uploads', express.static(UPLOADS_DIR));
+
+// API routes
+app.use('/api/auth',    authRoutes);
+app.use('/api/game',    gameRoutes);
+app.use('/api/wallet',  walletRoutes);
+app.use('/api/admin',   adminRoutes);
 app.use('/api/support', supportRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
 });
 
+// 404 for unknown /api routes (before the SPA fallback)
+app.use('/api/*', (req, res) => res.status(404).json({ error: 'Not found' }));
+
+// SPA fallback — send index.html for anything else
 app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'index.html'));
+  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
 
 io.on('connection', (socket) => {
@@ -79,15 +96,17 @@ io.on('connection', (socket) => {
 const PORT = process.env.PORT || 3000;
 
 server.listen(PORT, () => {
-  console.log('Server running on port ' + PORT);
+  console.log('🚀 Server running on port ' + PORT);
+
   try {
     const result = autoRestoreIfEmpty();
     console.log('[Backup]', result.message);
   } catch (e) {
     console.error('[Backup] Auto-restore failed:', e.message);
   }
-  startWorker();
-  startBot();
+
+  try { startWorker(); } catch (e) { console.error('[Worker] start failed:', e.message); }
+  try { startBot();    } catch (e) { console.error('[Bot] start failed:', e.message); }
 });
 
 process.on('uncaughtException', (err) => console.error('Uncaught:', err));
