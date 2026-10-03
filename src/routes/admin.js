@@ -118,7 +118,6 @@ router.get('/deposits', (req, res) => {
 
 // Approve deposit — credit actual amount received (may differ from requested)
 router.post('/deposits/:id/approve', (req, res) => {
-router.post('/deposits/:id/approve', (req, res) => {
   try {
     const result = db.transaction(() => {
       // ATOMIC CLAIM — only succeeds if status is still PENDING
@@ -161,9 +160,6 @@ router.post('/deposits/:id/approve', (req, res) => {
     if (e.message === 'INVALID_AMOUNT')    return res.status(400).json({ error: 'Invalid amount' });
     res.status(400).json({ error: e.message });
   }
-});
-  
-  res.json({ success: true, credited: creditAmount });
 });
 
 router.post('/deposits/:id/reject', (req, res) => {
