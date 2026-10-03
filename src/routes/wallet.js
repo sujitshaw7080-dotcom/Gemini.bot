@@ -7,6 +7,7 @@ const { requireAuth } = require('../middleware/Auth2');
 const db = require('../utils/db');
 const { generateId, nowISO } = require('../utils/helpers');
 const { getConfig } = require('../services/gameEngine');
+const { notifyAdminNewDeposit, notifyAdminNewWithdrawal } = require('../services/telegramBot');
 
 const uploadDir = path.join(__dirname, '../../uploads');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
@@ -89,11 +90,15 @@ router.post('/deposit', requireAuth, upload.single('proof'), (req, res) => {
     const proofUrl = req.file ? `/uploads/${req.file.filename}` : null;
 
     db.prepare(`
-      INSERT INTO deposit_requests (id, user_id, amount, method, utr, proof_url, status)
-      VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
-    `).run(id, req.user.id, amt, methodName, utr || null, proofUrl);
+  INSERT INTO deposit_requests (id, user_id, amount, method, utr, proof_url, status)
+  VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
+`).run(id, req.user.id, amt, methodName, utr || null, proofUrl);
 
-    res.json({ success: true, requestId: id, message: 'Deposit request submitted. Waiting for approval.' });
+// Notify admin via bot
+const depositRow = db.prepare('SELECT * FROM deposit_requests WHERE id = ?').get(id);
+notifyAdminNewDeposit(depositRow, req.user).catch((e) => console.error('[wallet] notify failed:', e.message));
+
+res.json({ success: true, requestId: id, message: 'Deposit request submitted. Waiting for approval.' });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -132,10 +137,14 @@ router.post('/withdraw', requireAuth, (req, res) => {
         VALUES (?, ?, 'WITHDRAW', ?, ?, ?, ?)
       `).run(generateId(), req.user.id, -amt, newBalance, id, 'wd-' + id);
 
-      return { id, newBalance };
-    })();
+ return { id, newBalance };
+})();
 
-    res.json({ success: true, requestId: result.id, balance: result.newBalance });
+// Notify admin via bot
+const wdRow = db.prepare('SELECT * FROM withdraw_requests WHERE id = ?').get(result.id);
+notifyAdminNewWithdrawal(wdRow, req.user).catch((e) => console.error('[wallet] notify failed:', e.message));
+
+res.json({ success: true, requestId: result.id, balance: result.newBalance });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
