@@ -167,9 +167,18 @@ router.post('/deposits/:id/approve', (req, res) => {
 });
 
 router.post('/deposits/:id/reject', (req, res) => {
-  db.prepare(`UPDATE deposit_requests SET status = 'REJECTED', reviewed_by = ?, note = ? WHERE id = ?`)
-    .run(req.adminTelegramId, req.body.note || '', req.params.id);
-  res.json({ success: true });
+  try {
+    const result = db.prepare(`
+      UPDATE deposit_requests
+      SET status = 'REJECTED', reviewed_by = ?, note = ?, reviewed_at = datetime('now')
+      WHERE id = ? AND status = 'PENDING'
+    `).run(req.adminTelegramId, req.body.note || '', req.params.id);
+
+    if (result.changes === 0) return res.status(409).json({ error: 'Already processed' });
+    res.json({ success: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
 });
 
 /**
@@ -235,29 +244,50 @@ router.get('/withdrawals', (req, res) => {
 });
 
 router.post('/withdrawals/:id/approve', (req, res) => {
-  db.prepare(`UPDATE withdraw_requests SET status = 'PAID', reviewed_by = ? WHERE id = ?`)
-    .run(req.adminTelegramId, req.params.id);
-  res.json({ success: true });
+  try {
+    const result = db.prepare(`
+      UPDATE withdraw_requests
+      SET status = 'PAID', reviewed_by = ?, reviewed_at = datetime('now'), paid_at = datetime('now')
+      WHERE id = ? AND status = 'PENDING'
+    `).run(req.adminTelegramId, req.params.id);
+
+    if (result.changes === 0) return res.status(409).json({ error: 'Already processed' });
+    res.json({ success: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
 });
 
 router.post('/withdrawals/:id/reject', (req, res) => {
-  const id = req.params.id;
-  const w = db.prepare('SELECT * FROM withdraw_requests WHERE id = ?').get(id);
-  if (!w || w.status !== 'PENDING') return res.status(400).json({ error: 'Invalid' });
+  try {
+    const result = db.transaction(() => {
+      // ATOMIC CLAIM
+      const claim = db.prepare(`
+        UPDATE withdraw_requests
+        SET status = 'REJECTED', reviewed_by = ?, note = ?, reviewed_at = datetime('now')
+        WHERE id = ? AND status = 'PENDING'
+      `).run(req.adminTelegramId, req.body.note || '', req.params.id);
 
-  db.transaction(() => {
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(w.user_id);
-    const newBalance = +(user.balance + w.amount).toFixed(2);
-    db.prepare('UPDATE users SET balance = ? WHERE id = ?').run(newBalance, w.user_id);
-    db.prepare(`UPDATE withdraw_requests SET status = 'REJECTED', reviewed_by = ?, note = ? WHERE id = ?`)
-      .run(req.adminTelegramId, req.body.note || '', id);
-    db.prepare(`
-      INSERT INTO transactions (id, user_id, type, amount, balance_after, ref_id, idempotency_key)
-      VALUES (?, ?, 'REFUND', ?, ?, ?, ?)
-    `).run(generateId(), w.user_id, w.amount, newBalance, id, 'wd-rej-' + id);
-  })();
+      if (claim.changes === 0) throw new Error('ALREADY_PROCESSED');
 
-  res.json({ success: true });
+      const w = db.prepare('SELECT * FROM withdraw_requests WHERE id = ?').get(req.params.id);
+      const user = db.prepare('SELECT * FROM users WHERE id = ?').get(w.user_id);
+      const newBalance = +(user.balance + w.amount).toFixed(2);
+      db.prepare('UPDATE users SET balance = ? WHERE id = ?').run(newBalance, w.user_id);
+
+      db.prepare(`
+        INSERT INTO transactions (id, user_id, type, amount, balance_after, ref_id, idempotency_key)
+        VALUES (?, ?, 'REFUND', ?, ?, ?, ?)
+      `).run(generateId(), w.user_id, w.amount, newBalance, w.id, 'wd-rej-' + w.id);
+
+      return { refunded: w.amount };
+    })();
+
+    res.json({ success: true, refunded: result.refunded });
+  } catch (e) {
+    if (e.message === 'ALREADY_PROCESSED') return res.status(409).json({ error: 'Already processed' });
+    res.status(400).json({ error: e.message });
+  }
 });
 
 // Game config
