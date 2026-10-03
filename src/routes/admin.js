@@ -118,43 +118,51 @@ router.get('/deposits', (req, res) => {
 
 // Approve deposit — credit actual amount received (may differ from requested)
 router.post('/deposits/:id/approve', (req, res) => {
-  const id = req.params.id;
-  const dep = db.prepare('SELECT * FROM deposit_requests WHERE id = ?').get(id);
-  if (!dep || dep.status !== 'PENDING') return res.status(400).json({ error: 'Invalid request' });
+router.post('/deposits/:id/approve', (req, res) => {
+  try {
+    const result = db.transaction(() => {
+      // ATOMIC CLAIM — only succeeds if status is still PENDING
+      const claim = db.prepare(`
+        UPDATE deposit_requests
+        SET status = 'APPROVED', reviewed_by = ?, reviewed_at = datetime('now')
+        WHERE id = ? AND status = 'PENDING'
+      `).run(req.adminTelegramId, req.params.id);
 
-  // If bank received less/more, admin enters actual_amount
-  let creditAmount = dep.amount;
-  if (req.body.actual_amount != null && req.body.actual_amount !== '') {
-    creditAmount = Number(req.body.actual_amount);
-    if (isNaN(creditAmount) || creditAmount <= 0) {
-      return res.status(400).json({ error: 'Invalid actual amount' });
-    }
+      if (claim.changes === 0) throw new Error('ALREADY_PROCESSED');
+
+      const dep = db.prepare('SELECT * FROM deposit_requests WHERE id = ?').get(req.params.id);
+
+      let creditAmount = dep.amount;
+      if (req.body.actual_amount != null && req.body.actual_amount !== '') {
+        creditAmount = Number(req.body.actual_amount);
+        if (isNaN(creditAmount) || creditAmount <= 0) throw new Error('INVALID_AMOUNT');
+      }
+
+      const user = db.prepare('SELECT * FROM users WHERE id = ?').get(dep.user_id);
+      const newBalance = +(user.balance + creditAmount).toFixed(2);
+      db.prepare('UPDATE users SET balance = ? WHERE id = ?').run(newBalance, dep.user_id);
+      db.prepare('UPDATE deposit_requests SET amount = ?, note = ? WHERE id = ?')
+        .run(creditAmount, req.body.note || dep.note, dep.id);
+
+      db.prepare(`
+        INSERT INTO transactions (id, user_id, type, amount, balance_after, ref_id, idempotency_key, meta)
+        VALUES (?, ?, 'DEPOSIT', ?, ?, ?, ?, ?)
+      `).run(
+        generateId(), dep.user_id, creditAmount, newBalance, dep.id, 'dep-' + dep.id,
+        JSON.stringify({ requested: dep.amount, credited: creditAmount, by: req.adminTelegramId })
+      );
+
+      return { credited: creditAmount };
+    })();
+
+    res.json({ success: true, credited: result.credited });
+  } catch (e) {
+    if (e.message === 'ALREADY_PROCESSED') return res.status(409).json({ error: 'Already processed' });
+    if (e.message === 'INVALID_AMOUNT')    return res.status(400).json({ error: 'Invalid amount' });
+    res.status(400).json({ error: e.message });
   }
-  const note = req.body.note || null;
-
-  db.transaction(() => {
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(dep.user_id);
-    const newBalance = +(user.balance + creditAmount).toFixed(2);
-    db.prepare('UPDATE users SET balance = ? WHERE id = ?').run(newBalance, dep.user_id);
-    db.prepare(`
-      UPDATE deposit_requests
-      SET status = 'APPROVED', reviewed_by = ?, note = ?, amount = ?
-      WHERE id = ?
-    `).run(req.adminTelegramId, note || dep.note, creditAmount, id);
-    db.prepare(`
-      INSERT INTO transactions (id, user_id, type, amount, balance_after, ref_id, idempotency_key, meta)
-      VALUES (?, ?, 'DEPOSIT', ?, ?, ?, ?, ?)
-    `).run(
-      generateId(), dep.user_id, creditAmount, newBalance, id, 'dep-' + id,
-      JSON.stringify({
-        requested: dep.amount,
-        credited: creditAmount,
-        note,
-        by: req.adminTelegramId
-      })
-    );
-  })();
-
+});
+  
   res.json({ success: true, credited: creditAmount });
 });
 
