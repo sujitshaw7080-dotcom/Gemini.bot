@@ -1,890 +1,747 @@
-/* global Telegram, io */
+/* ═══════════════════════════════════════════════════════════
+   Colour Predict — App Logic
+   ═══════════════════════════════════════════════════════════ */
 
-const state = {
+const TG = window.Telegram?.WebApp;
+const API = '';
+const POLL_MS = 2000;
+
+let state = {
   user: null,
-  token: localStorage.getItem('token') || null,
-  mode: 'COLOR',
-  selected: null,
-  chip: 100,
   round: null,
   config: null,
-  socket: null,
-  isAdmin: false
+  myBet: null,
+  mode: 'COLOR',
+  chipAmount: 10000,
+  customAmount: null,
+  selected: null,
+  currentView: 'landing',
+  seenBets: new Set(),
+  lastSettledRound: null,
 };
 
-const tg = window.Telegram?.WebApp;
-if (tg) {
-  tg.ready();
-  tg.expand();
-  tg.setHeaderColor('#0b0f19');
-  tg.setBackgroundColor('#0b0f19');
+/* ─── INIT ─────────────────────────────────────────────────── */
+window.addEventListener('load', init);
+
+async function init() {
+  if (TG) { try { TG.ready(); TG.expand(); TG.setHeaderColor?.('#08090D'); } catch {} }
+
+  if (!localStorage.getItem('age_ok')) {
+    document.getElementById('age-gate').classList.remove('hidden');
+  }
+
+  try { await login(); } catch (e) { console.error('Login failed:', e); }
+
+  hideLoading();
+  wireEvents();
+  startPolling();
+  loadTicker();
 }
 
-// ---------- Helpers ----------
-function toast(msg, ms = 2500) {
-  const el = document.getElementById('toast');
-  el.textContent = msg;
-  el.style.opacity = '1';
-  setTimeout(() => { el.style.opacity = '0'; }, ms);
+function hideLoading() {
+  const el = document.getElementById('loading-overlay');
+  if (el) { el.style.opacity = '0'; setTimeout(() => el.classList.add('hidden'), 300); }
 }
 
-function api(path, opts = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
-  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-  if (tg?.initData) headers['X-Telegram-Init-Data'] = tg.initData;
-
-  return fetch('/api' + path, {
-    ...opts,
-    headers,
-    credentials: 'include',
-    body: opts.body ? JSON.stringify(opts.body) : undefined
-  }).then(async r => {
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || r.statusText);
-    return data;
-  });
-}
-
-// ---------- Age gate ----------
 function acceptAge() {
   localStorage.setItem('age_ok', '1');
   document.getElementById('age-gate').classList.add('hidden');
-}
-if (!localStorage.getItem('age_ok')) {
-  document.getElementById('age-gate').classList.remove('hidden');
+  if (state.user) enterApp();
 }
 
-// ---------- Auth ----------
-async function loginWithTelegram() {
-  try {
-    if (tg?.initData) {
-      const data = await api('/auth/telegram', {
-        method: 'POST',
-        body: { initData: tg.initData }
-      });
-      onLogin(data);
-    } else {
-      // Fallback: open Telegram Login Widget flow or ask user to open inside Telegram
-      toast('Please open this app inside Telegram');
-      // For browser testing you can paste a mock – in production always use Mini App
-    }
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
-function onLogin(data) {
-  state.token = data.token;
-  state.user = data.user;
-  localStorage.setItem('token', data.token);
-  document.getElementById('balance-value').textContent = '₹' + Number(data.user.balance).toFixed(2);
-  document.getElementById('bottom-nav').classList.remove('hidden');
-  showView('game');
-  connectSocket();
-  loadRound();
-  checkStaffAccess();
-}
-
-async function tryRestoreSession() {
-  if (!state.token) return;
-  try {
-    const user = await api('/auth/me');
-    state.user = user;
-    document.getElementById('balance-value').textContent = '₹' + Number(user.balance).toFixed(2);
-    document.getElementById('bottom-nav').classList.remove('hidden');
-    showView('game');
-    connectSocket();
-    loadRound();
-    checkStaffAccess();
-  } catch {
-    localStorage.removeItem('token');
-    state.token = null;
-  }
-}
-
-async function checkStaffAccess() {
-  try {
-    const me = await api('/admin/me');
-    state.isAdmin = true;
-    state.staff = me;
-    document.getElementById('nav-admin').classList.remove('hidden');
-  } catch {
-    state.isAdmin = false;
-    document.getElementById('nav-admin').classList.add('hidden');
-  }
-}
-
-// ---------- Views ----------
-function showView(name) {
-  ['landing', 'game', 'wallet', 'history', 'support', 'admin'].forEach(v => {
-    const el = document.getElementById('view-' + v);
-    if (el) el.classList.toggle('hidden', v !== name);
-  });
-  document.querySelectorAll('.nav-btn').forEach(b => {
-    b.classList.toggle('active', b.dataset.view === name);
-  });
-  if (name === 'wallet') loadWallet();
-  if (name === 'history') loadHistory();
-  if (name === 'support') loadSupport();
-  if (name === 'admin') loadAdmin();
-}
-
-// ---------- Game ----------
-function setMode(mode) {
-  state.mode = mode;
-  state.selected = null;
-  document.getElementById('tab-color').className = mode === 'COLOR'
-    ? 'flex-1 py-2 rounded-xl font-semibold bg-accent text-white'
-    : 'flex-1 py-2 rounded-xl font-semibold bg-white/5 text-gray-400';
-  document.getElementById('tab-number').className = mode === 'NUMBER'
-    ? 'flex-1 py-2 rounded-xl font-semibold bg-accent text-white'
-    : 'flex-1 py-2 rounded-xl font-semibold bg-white/5 text-gray-400';
-  document.getElementById('panel-color').classList.toggle('hidden', mode !== 'COLOR');
-  document.getElementById('panel-number').classList.toggle('hidden', mode !== 'NUMBER');
-  updateBetButton();
-  loadRound();
-}
-
-function selectOutcome(sel) {
-  state.selected = sel;
-  if (state.mode === 'COLOR') {
-    document.getElementById('btn-red').classList.toggle('selected', sel === 'RED');
-    document.getElementById('btn-green').classList.toggle('selected', sel === 'GREEN');
-  } else {
-    document.querySelectorAll('.number-btn').forEach(b => {
-      b.classList.toggle('selected', b.dataset.n === String(sel));
+/* ─── AUTH ─────────────────────────────────────────────────── */
+async function login() {
+  const initData = TG?.initData || '';
+  if (initData) {
+    const res = await fetch(`${API}/api/auth/telegram`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ initData }),
     });
-  }
-  updateBetButton();
-}
-
-function setChip(v) {
-  state.chip = v;
-  document.querySelectorAll('.chip').forEach(c => {
-    c.classList.toggle('active', Number(c.dataset.v) === v);
-  });
-  updateBetButton();
-}
-
-function updateBetButton() {
-  const btn = document.getElementById('btn-place-bet');
-  if (!state.selected || !state.round || state.round.status !== 'OPEN') {
-    btn.disabled = true;
-    btn.textContent = state.round?.status === 'LOCKED' ? 'Betting closed' : 'Select colour / number';
+    if (!res.ok) throw new Error('login failed');
+    const json = await res.json();
+    state.user = json.user;
   } else {
-    btn.disabled = false;
-    btn.textContent = `Bet ₹${state.chip} on ${state.selected}`;
+    const res = await fetch(`${API}/api/auth/me`, { credentials: 'include' });
+    const json = await res.json();
+    if (json && json.id) state.user = json;
   }
+  if (state.user) enterApp();
 }
 
-async function loadRound() {
+function enterApp() {
+  document.getElementById('app-header').classList.remove('hidden');
+  document.getElementById('bottom-nav').classList.remove('hidden');
+  updateBalance(state.user.balance);
+  updateProfileUI();
+
+  // Show admin tab if user is admin
+  const adminBtn = document.getElementById('admin-tab-btn');
+  if (adminBtn && (state.user.isAdmin || String(state.user.telegramId) === String(TG?.initDataUnsafe?.user?.id))) {
+    adminBtn.classList.remove('hidden');
+    adminBtn.classList.add('flex');
+  }
+
+  switchView('game');
+}
+
+/* ─── NAVIGATION ───────────────────────────────────────────── */
+function switchView(name) {
+  if (state.currentView === name) return;
+  state.currentView = name;
+
+  document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
+  document.querySelector(`[data-view="${name}"]`)?.classList.remove('hidden');
+  document.querySelectorAll('.nav-tab').forEach((t) => t.classList.toggle('active', t.dataset.nav === name));
+
+  const ticker = document.getElementById('live-ticker');
+  if (ticker) ticker.classList.toggle('hidden', name !== 'game');
+
+  if (name === 'wallet')  loadWallet();
+  if (name === 'history') loadHistory('bets');
+  if (name === 'support') loadSupport();
+  if (name === 'profile') updateProfileUI();
+  if (name === 'admin')   loadAdmin();
+
+  TG?.HapticFeedback?.impactOccurred('light');
+}
+
+/* ─── POLLING ──────────────────────────────────────────────── */
+let pollTimer = null;
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(pollRound, POLL_MS);
+  pollRound();
+}
+
+async function pollRound() {
+  if (!state.user) return;
   try {
-    const data = await api('/game/round/current?gameType=' + state.mode);
+    const res = await fetch(`${API}/api/game/round/current?gameType=COLOR`, { credentials: 'include' });
+    if (!res.ok) return;
+    const data = await res.json();
     state.round = data.round;
     state.config = data.config;
-    renderRound(data.round, data.myBets || []);
-    if (state.mode === 'NUMBER') renderNumberGrid();
-  } catch (e) {
-    console.error(e);
+    state.myBet = data.myBets?.[0] || null;
+    renderRound();
+    renderMyBet();
+    checkSettlement();
+  } catch (e) { /* silent */ }
+}
+
+/* ─── TICKER ───────────────────────────────────────────────── */
+async function loadTicker() {
+  try {
+    const res = await fetch(`${API}/api/game/results?limit=12`);
+    const results = await res.json();
+    if (!Array.isArray(results)) return;
+    renderTickerItems(results);
+    setInterval(async () => {
+      try {
+        const r = await fetch(`${API}/api/game/results?limit=12`);
+        const data = await r.json();
+        if (Array.isArray(data)) renderTickerItems(data);
+      } catch {}
+    }, 6000);
+  } catch {}
+}
+
+function renderTickerItems(results) {
+  const container = document.getElementById('ticker-items');
+  if (container) {
+    container.innerHTML = results.map((r) => {
+      const colour = (r.winning_colour || r.winningColour || 'RED').toLowerCase();
+      const num = r.winning_number ?? r.winningNumber ?? '—';
+      return `<div class="ticker-item ${colour}"><span class="num">${num}</span><span class="col">${colour[0].toUpperCase()}</span></div>`;
+    }).join('') || '<div class="ticker-item placeholder">No results</div>';
+  }
+
+  const strip = document.getElementById('recent-results');
+  if (strip) {
+    strip.innerHTML = results.slice(0, 10).map((r) => {
+      const colour = (r.winning_colour || r.winningColour || 'RED').toLowerCase();
+      const num = r.winning_number ?? r.winningNumber ?? '—';
+      return `<div class="recent-item ${colour}">${num}</div>`;
+    }).join('');
   }
 }
 
-function renderRound(round, myBets) {
-  document.getElementById('period-id').textContent = round.periodId || round.period_id;
-  const status = round.status;
+/* ─── UI HELPERS ───────────────────────────────────────────── */
+function updateBalance(v) {
+  if (typeof v !== 'number') return;
+  state.user.balance = v;
+  const el = document.getElementById('balance-value');
+  if (el) el.textContent = `₹${v.toFixed(2)}`;
+  const w = document.getElementById('wallet-balance');
+  if (w) w.textContent = `₹${v.toFixed(2)}`;
+  const p = document.getElementById('profile-balance');
+  if (p) p.textContent = `₹${v.toFixed(2)}`;
+}
+
+function updateProfileUI() {
+  if (!state.user) return;
+  const av = document.getElementById('profile-avatar');
+  if (av) av.textContent = (state.user.firstName || '?')[0].toUpperCase();
+  const nm = document.getElementById('profile-name');
+  if (nm) nm.textContent = state.user.firstName || 'Player';
+  const un = document.getElementById('profile-username');
+  if (un) un.textContent = state.user.username ? `@${state.user.username}` : '—';
+  const bal = document.getElementById('profile-balance');
+  if (bal) bal.textContent = `₹${(state.user.balance || 0).toFixed(2)}`;
+  const tgid = document.getElementById('info-tgid');
+  if (tgid) tgid.textContent = state.user.telegramId || '—';
+  const uid = document.getElementById('info-uid');
+  if (uid) uid.textContent = (state.user.id || '').slice(-8) || '—';
+  const st = document.getElementById('info-status');
+  if (st) st.textContent = state.user.status || 'ACTIVE';
+  const refInput = document.getElementById('refer-code');
+  if (refInput) {
+    const botUser = TG?.initDataUnsafe?.user?.username || 'bot';
+    refInput.value = `https://t.me/${botUser}?start=ref_${state.user.id}`;
+  }
+}
+
+function toast(msg, type = 'info') {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.className = `fixed top-20 left-1/2 z-[110] px-4 py-2.5 rounded-xl text-sm font-medium shadow-2xl transition-all duration-300 toast-${type}`;
+  el.style.transform = 'translateX(-50%) translateY(0)';
+  el.style.opacity = '1';
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transform = 'translateX(-50%) translateY(-8px)';
+  }, 2500);
+}
+
+/* ─── ROUND RENDERING ──────────────────────────────────────── */
+function renderRound() {
+  const r = state.round;
+  if (!r) return;
+
+  const pid = document.getElementById('period-id');
+  if (pid) pid.textContent = r.period_id || r.periodId || '—';
+  const pool = document.getElementById('pool-total');
+  if (pool) pool.textContent = `₹${(r.total_stake || r.totalStake || 0).toFixed(0)}`;
+  const players = document.getElementById('players-count');
+  if (players) players.textContent = r.bet_count || r.betCount || 0;
+
   const badge = document.getElementById('status-badge');
-  badge.textContent = status;
-  badge.className = 'px-3 py-1 rounded-full text-xs font-bold ' +
-    (status === 'OPEN' ? 'bg-green-500/20 text-green-400' :
-     status === 'LOCKED' ? 'bg-yellow-500/20 text-yellow-400' :
-     'bg-gray-500/20 text-gray-400');
-
-  // Pool %
-  if (state.mode === 'COLOR') {
-    const total = (round.totalRed || 0) + (round.totalGreen || 0) || 1;
-    document.getElementById('pool-red').textContent = Math.round(((round.totalRed || 0) / total) * 100) + '% pool';
-    document.getElementById('pool-green').textContent = Math.round(((round.totalGreen || 0) / total) * 100) + '% pool';
+  if (badge) {
+    badge.textContent = r.status;
+    badge.className = `status-badge ${r.status === 'OPEN' ? 'open' : r.status === 'LOCKED' ? 'locked' : 'settled'}`;
   }
 
-  // My bets
-  const myEl = document.getElementById('my-bets-current');
-  if (myBets.length) {
-    myEl.innerHTML = myBets.map(b =>
-      `<div class="bg-white/5 rounded-lg px-3 py-2">You bet ₹${b.amount} on <b>${b.selection}</b> (${b.status})</div>`
-    ).join('');
-  } else {
-    myEl.innerHTML = '';
-  }
+  const tr = r.total_red || r.totalRed || 0;
+  const tg = r.total_green || r.totalGreen || 0;
+  const total = tr + tg || 1;
+  setBar('RED', (tr / total) * 100, tr);
+  setBar('GREEN', (tg / total) * 100, tg);
 
-  updateBetButton();
-  startCountdown(round);
+  updateCountdown();
 }
 
-function renderNumberGrid() {
-  const set = state.config ? JSON.parse(state.config.number_set || '["0","1","2","3","4","5","6"]') : ['0','1','2','3','4','5','6'];
-  const grid = document.getElementById('number-grid');
-  const totals = typeof state.round.totalPerNumber === 'string'
-    ? JSON.parse(state.round.totalPerNumber || '{}')
-    : (state.round.totalPerNumber || {});
-  const totalStake = Object.values(totals).reduce((a, b) => a + Number(b), 0) || 1;
-
-  grid.innerHTML = set.map(n => {
-    const pct = Math.round(((totals[n] || 0) / totalStake) * 100);
-    return `<button onclick="selectOutcome('${n}')" data-n="${n}"
-      class="number-btn h-16 rounded-xl bg-white/5 border border-white/10 flex flex-col items-center justify-center active:scale-95">
-      <span class="font-bold text-lg">${n}</span>
-      <span class="text-[10px] text-amber-400/80">6.45x</span>
-      <span class="text-[9px] text-gray-500">${pct}%</span>
-    </button>`;
-  }).join('');
+function setBar(side, pct, amt) {
+  const fill = document.querySelector(`[data-fill="${side}"]`);
+  const pctEl = document.querySelector(`[data-pct="${side}"]`);
+  const totalEl = document.querySelector(`[data-total="${side}"]`);
+  if (fill) fill.style.width = `${pct}%`;
+  if (pctEl) pctEl.textContent = `${Math.round(pct)}%`;
+  if (totalEl) totalEl.textContent = `₹${amt.toFixed(0)}`;
 }
 
 let countdownTimer = null;
-function startCountdown(round) {
+function updateCountdown() {
   if (countdownTimer) clearInterval(countdownTimer);
-  const locksAt = new Date(round.locksAt || round.locks_at).getTime();
-  const settlesAt = new Date(round.settlesAt || round.settles_at).getTime();
-  const opensAt = new Date(round.opensAt || round.opens_at).getTime();
-  const duration = settlesAt - opensAt;
-
-  function tick() {
+  const tick = () => {
+    const r = state.round;
+    if (!r) return;
     const now = Date.now();
-    const target = round.status === 'OPEN' ? locksAt : settlesAt;
-    const left = Math.max(0, Math.ceil((target - now) / 1000));
-    const m = String(Math.floor(left / 60)).padStart(2, '0');
-    const s = String(left % 60).padStart(2, '0');
-    document.getElementById('countdown').textContent = `${m}:${s}`;
+    const locksAt = r.locks_at || r.locksAt;
+    const settlesAt = r.settles_at || r.settlesAt;
+    const locks = new Date(locksAt).getTime();
+    const settles = new Date(settlesAt).getTime();
+    const target = now >= locks ? settles : locks;
+    const remaining = Math.max(0, Math.ceil((target - now) / 1000));
+    const total = Math.ceil((settles - locks) / 1000) || 1;
 
-    const progress = Math.max(0, Math.min(100, ((settlesAt - now) / duration) * 100));
-    document.getElementById('progress-bar').style.width = progress + '%';
-    document.getElementById('progress-bar').className =
-      'h-full transition-all duration-1000 ' + (left <= 15 ? 'bg-red-500' : 'bg-accent');
+    const txt = document.getElementById('countdown-text');
+    if (txt) txt.textContent = remaining;
 
-    if (left <= 0) loadRound();
-  }
+    const ring = document.getElementById('ring-progress');
+    if (ring) {
+      const C = 238.76;
+      const offset = now >= locks
+        ? C - (remaining / total) * C
+        : C - (Math.min(remaining, 45) / 45) * C;
+      ring.style.strokeDashoffset = Math.max(0, offset);
+    }
+
+    const ringWrap = document.querySelector('.countdown-ring');
+    if (ringWrap) ringWrap.classList.toggle('urgent', remaining <= 5 && now < locks);
+
+    setBetButtonsDisabled(now >= locks || r.status !== 'OPEN');
+  };
   tick();
-  countdownTimer = setInterval(tick, 1000);
+  countdownTimer = setInterval(tick, 250);
 }
 
+function setBetButtonsDisabled(disabled) {
+  document.querySelectorAll('.bet-btn, .number-btn').forEach((b) => b.disabled = disabled);
+  const btn = document.getElementById('place-bet-btn');
+  if (btn) btn.disabled = disabled || !state.selected;
+  const label = document.getElementById('place-bet-label');
+  if (label && !state.selected) label.textContent = disabled ? 'Round Locked' : 'Select Colour / Number';
+}
+
+function buildNumberGrid() {
+  const grid = document.getElementById('number-grid');
+  if (!grid) return;
+  let nums = [0,1,2,3,4,5,6];
+  try {
+    if (state.config?.number_set) nums = typeof state.config.number_set === 'string' ? JSON.parse(state.config.number_set) : state.config.number_set;
+  } catch {}
+  grid.innerHTML = nums.map((n) => `
+    <button class="number-btn" data-selection="${n}">
+      <div class="num-label">${n}</div>
+      <div class="num-rate">6.45x</div>
+      <div class="num-bar"><div class="num-bar-fill" data-numfill="${n}"></div></div>
+      <div class="num-pct" data-numpct="${n}">0%</div>
+    </button>
+  `).join('');
+  grid.querySelectorAll('.number-btn').forEach((b) => b.addEventListener('click', () => selectBet(b.dataset.selection, b)));
+}
+
+function selectBet(selection, el) {
+  state.selected = selection;
+  document.querySelectorAll('.bet-btn, .number-btn').forEach((x) => x.classList.remove('selected'));
+  el?.classList.add('selected');
+  const label = document.getElementById('place-bet-label');
+  const amount = (state.customAmount ?? state.chipAmount) / 100;
+  if (label) label.textContent = `Bet ₹${amount} on ${selection}`;
+  const btn = document.getElementById('place-bet-btn');
+  if (btn) btn.disabled = false;
+  TG?.HapticFeedback?.impactOccurred('light');
+}
+
+/* ─── BET PLACEMENT ────────────────────────────────────────── */
 async function placeBet() {
   if (!state.selected || !state.round) return;
+  const amount = state.customAmount ?? state.chipAmount;
+  if (amount < 100) return toast('Min bet ₹1', 'error');
+
+  const btn = document.getElementById('place-bet-btn');
+  const label = document.getElementById('place-bet-label');
+  btn.disabled = true;
+  label.textContent = 'Placing...';
+
   try {
-    const data = await api('/game/bet', {
+    const res = await fetch(`${API}/api/game/bet`, {
       method: 'POST',
-      body: {
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
         roundId: state.round.id,
         gameType: state.mode,
         selection: state.selected,
-        amount: state.chip,
-        idempotencyKey: crypto.randomUUID()
-      }
+        amount: amount / 100,
+        idempotencyKey: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      }),
     });
-    document.getElementById('balance-value').textContent = '₹' + Number(data.balance).toFixed(2);
-    toast(`Bet placed! Potential ₹${data.potentialPayout}`);
-    loadRound();
-    if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Bet failed');
+
+    TG?.HapticFeedback?.notificationOccurred('success');
+    toast(`Bet placed: ₹${amount / 100}`, 'success');
+    if (json.balance !== undefined) updateBalance(json.balance);
+
+    state.selected = null;
+    document.querySelectorAll('.bet-btn, .number-btn').forEach((b) => b.classList.remove('selected'));
+    label.textContent = 'Select Colour / Number';
+    btn.disabled = true;
+    pollRound();
   } catch (e) {
-    toast(e.message);
-    if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
+    TG?.HapticFeedback?.notificationOccurred('error');
+    toast(e.message, 'error');
+    btn.disabled = false;
   }
 }
 
-// ---------- Socket ----------
-function connectSocket() {
-  if (state.socket) return;
-  state.socket = io({ transports: ['websocket', 'polling'] });
-  state.socket.on('connect', () => {
-    state.socket.emit('join', state.mode);
-  });
-  state.socket.on('round:new', () => loadRound());
-  state.socket.on('round:locked', () => loadRound());
-  state.socket.on('round:settled', (data) => {
-    toast(data.winningColour || data.winningNumber
-      ? `Result: ${data.winningColour || data.winningNumber}`
-      : 'Round settled');
-    loadRound();
-    // refresh balance
-    api('/auth/me').then(u => {
-      document.getElementById('balance-value').textContent = '₹' + Number(u.balance).toFixed(2);
-    }).catch(() => {});
-  });
+/* ─── SETTLEMENT DETECTION ─────────────────────────────────── */
+function checkSettlement() {
+  const r = state.round;
+  if (!r || r.status !== 'SETTLED') return;
+  if (state.lastSettledRound === r.id) return;
+  state.lastSettledRound = r.id;
+
+  if (state.myBet && !state.seenBets.has(state.myBet.id)) {
+    const b = state.myBet;
+    if (b.status === 'WON' || b.status === 'LOST' || b.status === 'REFUNDED') {
+      state.seenBets.add(b.id);
+      showResultOverlay(b);
+    }
+  } else if (!state.myBet) {
+    showRoundResult(r);
+  }
 }
 
-// ---------- Wallet ----------
+function showResultOverlay(bet) {
+  const overlay = document.getElementById('result-overlay');
+  const card = document.getElementById('result-card');
+  if (!overlay || !card) return;
+  const isWin = bet.status === 'WON';
+  const isRefund = bet.status === 'REFUNDED';
+  card.className = `result-card ${isWin || isRefund ? 'win' : 'lose'}`;
+  document.getElementById('result-emoji').textContent = isWin ? '🎉' : isRefund ? '↩️' : '😔';
+  document.getElementById('result-title').textContent = isWin ? 'YOU WON' : isRefund ? 'REFUNDED' : 'YOU LOST';
+  document.getElementById('result-amount').textContent = `₹${(isWin ? (bet.payout_amount || bet.payoutAmount || 0) : (bet.amount || 0)).toFixed(2)}`;
+  document.getElementById('result-sub').textContent = `${bet.selection}`;
+  overlay.classList.remove('hidden');
+  setTimeout(() => overlay.classList.add('hidden'), 3500);
+  TG?.HapticFeedback?.notificationOccurred(isWin ? 'success' : 'error');
+}
+
+function showRoundResult(r) {
+  const overlay = document.getElementById('result-overlay');
+  const card = document.getElementById('result-card');
+  if (!overlay || !card) return;
+  const colour = r.winning_colour || r.winningColour || 'RED';
+  card.className = `result-card ${colour === 'RED' ? 'lose' : 'win'}`;
+  document.getElementById('result-emoji').textContent = colour === 'RED' ? '🔴' : '🟢';
+  document.getElementById('result-title').textContent = `${colour} WON`;
+  document.getElementById('result-amount').textContent = `#${r.winning_number ?? r.winningNumber ?? '—'}`;
+  document.getElementById('result-sub').textContent = 'Round complete';
+  overlay.classList.remove('hidden');
+  setTimeout(() => overlay.classList.add('hidden'), 3500);
+}
+
+function renderMyBet() {
+  const el = document.getElementById('my-current-bet');
+  if (!el) return;
+  if (!state.myBet) { el.classList.add('hidden'); return; }
+  const b = state.myBet;
+  el.classList.remove('hidden');
+  el.innerHTML = `
+    <div class="flex justify-between items-center">
+      <div>
+        <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Your bet this round</div>
+        <div class="font-bold mt-1">${b.selection} · ₹${(b.amount || 0).toFixed(2)}</div>
+      </div>
+      <div class="text-xs font-bold ${b.status === 'WON' ? 'text-green' : b.status === 'LOST' ? 'text-red' : 'text-gold'}">${b.status}</div>
+    </div>
+  `;
+}
+
+/* ─── EVENT WIRING ─────────────────────────────────────────── */
+function wireEvents() {
+  document.querySelectorAll('[data-nav]').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.nav)));
+
+  document.querySelectorAll('.mode-tab').forEach((t) => t.addEventListener('click', () => {
+    state.mode = t.dataset.mode;
+    document.querySelectorAll('.mode-tab').forEach((x) => x.classList.toggle('active', x === t));
+    document.querySelectorAll('[data-panel]').forEach((p) => p.classList.toggle('hidden', p.dataset.panel !== t.dataset.mode));
+  }));
+
+  document.querySelectorAll('.bet-btn').forEach((b) => b.addEventListener('click', () => selectBet(b.dataset.selection, b)));
+
+  buildNumberGrid();
+
+  document.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => {
+    const v = c.dataset.chip;
+    if (v === 'custom') {
+      document.getElementById('custom-amount-row').classList.toggle('hidden');
+      document.querySelectorAll('.chip').forEach((x) => x.classList.remove('active'));
+      c.classList.add('active');
+      state.customAmount = null;
+    } else {
+      state.chipAmount = parseInt(v, 10) * 100;
+      state.customAmount = null;
+      document.getElementById('custom-amount-row')?.classList.add('hidden');
+      document.querySelectorAll('.chip').forEach((x) => x.classList.toggle('active', x === c));
+      if (state.selected) {
+        const label = document.getElementById('place-bet-label');
+        if (label) label.textContent = `Bet ₹${state.chipAmount / 100} on ${state.selected}`;
+      }
+    }
+  }));
+
+  document.getElementById('custom-amount')?.addEventListener('input', (e) => {
+    const v = parseInt(e.target.value, 10);
+    state.customAmount = v && v >= 1 ? v * 100 : null;
+    if (state.selected && state.customAmount) {
+      const label = document.getElementById('place-bet-label');
+      if (label) label.textContent = `Bet ₹${state.customAmount / 100} on ${state.selected}`;
+    }
+  });
+
+  document.getElementById('place-bet-btn')?.addEventListener('click', placeBet);
+
+  document.querySelectorAll('[data-action]').forEach((b) => b.addEventListener('click', () => {
+    const a = b.dataset.action;
+    if (a === 'show-deposit') showDepositForm();
+    else if (a === 'show-withdraw') showWithdrawForm();
+    else if (a === 'create-ticket') createTicket();
+    else if (a === 'logout') logout();
+    else if (a === 'open-admin') switchView('admin');
+    else if (a === 'back-to-profile') switchView('profile');
+    else if (a === 'download-backup') downloadBackup();
+    else if (a === 'restore-backup') restoreBackup();
+    else if (a === 'copy-refer') copyRefer();
+  }));
+
+  document.querySelectorAll('.seg-btn').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('.seg-btn').forEach((x) => x.classList.toggle('active', x === b));
+    loadHistory(b.dataset.seg);
+  }));
+      }
+
+/* ─── WALLET ───────────────────────────────────────────────── */
 async function loadWallet() {
   try {
-    const data = await api('/wallet/balance');
-    document.getElementById('wallet-balance').textContent = '₹' + Number(data.balance).toFixed(2);
-    document.getElementById('balance-value').textContent = '₹' + Number(data.balance).toFixed(2);
+    const res = await fetch(`${API}/api/wallet/balance`, { credentials: 'include' });
+    const data = await res.json();
+    updateBalance(data.balance);
     const list = document.getElementById('tx-list');
-    list.innerHTML = (data.transactions || []).map(t => `
-      <div class="flex justify-between bg-card rounded-lg px-3 py-2 border border-white/5">
-        <span>${t.type}</span>
-        <span class="${t.amount >= 0 ? 'text-green-400' : 'text-red-400'}">${t.amount >= 0 ? '+' : ''}${Number(t.amount).toFixed(2)}</span>
-      </div>
-    `).join('') || '<div class="text-gray-500 text-sm">No transactions yet</div>';
-  } catch (e) { toast(e.message); }
-}
-
-async function showDeposit() {
-  const el = document.getElementById('wallet-form');
-  el.classList.remove('hidden');
-  el.innerHTML = '<div class="text-sm text-gray-400">Loading payment methods…</div>';
-
-  try {
-    const data = await api('/wallet/payment-methods');
-    state.payInfo = data;
-    const methods = data.methods || [];
-    if (!methods.length) {
-      el.innerHTML = '<div class="text-sm text-red-400">No payment methods configured. Ask admin to add UPI / USDT / Bank in Admin panel.</div>';
-      return;
-    }
-
-    const opts = methods.map((m, i) =>
-      `<option value="${m.id}" ${i === 0 ? 'selected' : ''}>${m.name} (${m.type})</option>`
-    ).join('');
-
-    el.innerHTML = `
-      <div class="font-semibold">Add Money</div>
-      <p class="text-xs text-gray-400">${data.depositNotice || ''}</p>
-      <p class="text-xs text-gray-500">Min ${data.currencySymbol || '₹'}${data.minDeposit || 0} · Max ${data.currencySymbol || '₹'}${data.maxDeposit || '—'}</p>
-      <label class="text-xs text-gray-400">Payment method</label>
-      <select id="dep-method-id" onchange="onDepositMethodChange()" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm">${opts}</select>
-      <div id="dep-method-details" class="bg-white/5 rounded-lg p-3 text-xs space-y-1 border border-white/10"></div>
-      <input id="dep-amount" type="number" placeholder="Amount" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm" />
-      <input id="dep-utr" type="text" placeholder="UTR / Txn ID / TxHash" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm" />
-      <label class="text-xs text-gray-400">Payment screenshot (optional)</label>
-      <input id="dep-proof" type="file" accept="image/*" class="text-xs" />
-      <button onclick="submitDeposit()" class="w-full py-2 rounded-lg bg-green-600 font-semibold text-sm">Submit Deposit Request</button>
-    `;
-    onDepositMethodChange();
-  } catch (e) {
-    el.innerHTML = `<div class="text-sm text-red-400">${e.message}</div>`;
-  }
-}
-
-function onDepositMethodChange() {
-  const id = document.getElementById('dep-method-id')?.value;
-  const m = (state.payInfo?.methods || []).find(x => x.id === id);
-  const box = document.getElementById('dep-method-details');
-  if (!m || !box) return;
-  box.innerHTML = `
-    <div><span class="text-gray-400">Pay to:</span> <b class="text-white break-all">${m.account_id}</b>
-      <button type="button" class="ml-2 text-accent underline" onclick="navigator.clipboard.writeText('${String(m.account_id).replace(/'/g, "\\'")}')">Copy</button>
-    </div>
-    ${m.account_name ? `<div><span class="text-gray-400">Name:</span> ${m.account_name}</div>` : ''}
-    ${m.network ? `<div><span class="text-gray-400">Network:</span> ${m.network}</div>` : ''}
-    ${m.instructions ? `<div class="text-gray-300 mt-1">${m.instructions}</div>` : ''}
-  `;
-}
-
-async function submitDeposit() {
-  const amount = document.getElementById('dep-amount').value;
-  const utr = document.getElementById('dep-utr').value;
-  const methodId = document.getElementById('dep-method-id')?.value;
-  const m = (state.payInfo?.methods || []).find(x => x.id === methodId);
-  const fileInput = document.getElementById('dep-proof');
-  const fd = new FormData();
-  fd.append('amount', amount);
-  fd.append('utr', utr);
-  if (methodId) fd.append('methodId', methodId);
-  if (m) fd.append('method', m.name);
-  if (fileInput?.files?.[0]) fd.append('proof', fileInput.files[0]);
-
-  try {
-    const headers = {};
-    if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-    if (tg?.initData) headers['X-Telegram-Init-Data'] = tg.initData;
-    const r = await fetch('/api/wallet/deposit', { method: 'POST', headers, body: fd, credentials: 'include' });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error);
-    toast(data.message || 'Submitted');
-    document.getElementById('wallet-form').classList.add('hidden');
-  } catch (e) { toast(e.message); }
-}
-
-async function showWithdraw() {
-  const el = document.getElementById('wallet-form');
-  el.classList.remove('hidden');
-  let notice = '';
-  let minW = 100;
-  try {
-    const data = await api('/wallet/payment-methods');
-    notice = data.withdrawNotice || '';
-    minW = data.minWithdraw || 100;
-    state.payInfo = data;
-  } catch (_) {}
-
-  el.innerHTML = `
-    <div class="font-semibold">Withdraw Request</div>
-    <p class="text-xs text-gray-400">${notice}</p>
-    <p class="text-xs text-gray-500">Minimum: ₹${minW}</p>
-    <input id="wd-amount" type="number" placeholder="Amount" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm" />
-    <input id="wd-address" type="text" placeholder="Your UPI ID / USDT Address / Bank details" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm" />
-    <select id="wd-method" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm">
-      <option value="UPI">UPI</option>
-      <option value="USDT-TRC20">USDT-TRC20</option>
-      <option value="BANK">Bank Transfer</option>
-    </select>
-    <button onclick="submitWithdraw()" class="w-full py-2 rounded-lg bg-red-600 font-semibold text-sm">Request Withdraw</button>
-  `;
-}
-
-async function submitWithdraw() {
-  try {
-    await api('/wallet/withdraw', {
-      method: 'POST',
-      body: {
-        amount: document.getElementById('wd-amount').value,
-        address: document.getElementById('wd-address').value,
-        method: document.getElementById('wd-method').value
-      }
-    });
-    toast('Withdraw requested');
-    document.getElementById('wallet-form').classList.add('hidden');
-    loadWallet();
-  } catch (e) { toast(e.message); }
-}
-
-// ---------- History ----------
-async function loadHistory() {
-  try {
-    const bets = await api('/game/my-bets');
-    const list = document.getElementById('history-list');
-    list.innerHTML = bets.map(b => `
-      <div class="bg-card rounded-xl p-3 border border-white/5 flex justify-between items-center text-sm">
+    if (!list) return;
+    list.innerHTML = (data.transactions || []).slice(0, 20).map((t) => `
+      <div class="glass-card p-3 flex items-center justify-between text-sm">
         <div>
-          <div class="font-medium">${b.selection} · ₹${b.amount}</div>
-          <div class="text-xs text-gray-500">${b.period_id} · ${b.game_type}</div>
+          <div class="font-semibold">${t.type}</div>
+          <div class="text-[10px] text-white/40 mt-0.5">${new Date(t.created_at).toLocaleString()}</div>
         </div>
-        <div class="text-right">
-          <div class="${b.status === 'WON' ? 'text-green-400' : b.status === 'LOST' ? 'text-red-400' : 'text-gray-400'} font-semibold">${b.status}</div>
-          ${b.payout_amount ? `<div class="text-xs">+₹${Number(b.payout_amount).toFixed(2)}</div>` : ''}
-        </div>
+        <div class="font-mono font-bold ${t.amount >= 0 ? 'text-green' : 'text-red'}">${t.amount >= 0 ? '+' : ''}₹${Math.abs(t.amount).toFixed(2)}</div>
       </div>
-    `).join('') || '<div class="text-gray-500">No bets yet</div>';
-  } catch (e) { toast(e.message); }
+    `).join('') || '<div class="text-center text-white/40 text-xs py-4">No transactions yet</div>';
+  } catch {}
 }
 
-// ---------- Admin ----------
-async function loadAdmin() {
+function showDepositForm() {
+  const area = document.getElementById('wallet-form-area');
+  if (!area) return;
+  area.classList.remove('hidden');
+  area.innerHTML = `
+    <div class="glass-card p-4 space-y-3">
+      <div class="font-bold text-sm">Deposit</div>
+      <input id="dep-amount" type="number" placeholder="Amount (₹)" class="form-input" min="100" />
+      <input id="dep-utr" placeholder="UTR / Transaction ID" class="form-input" />
+      <input id="dep-method" placeholder="Method (UPI / USDT)" class="form-input" value="UPI" />
+      <button onclick="submitDeposit()" class="btn-primary w-full py-3 text-sm">Submit Deposit Request</button>
+    </div>
+  `;
+}
+
+window.submitDeposit = async function () {
+  const amount = parseFloat(document.getElementById('dep-amount').value);
+  const utr = document.getElementById('dep-utr').value.trim();
+  const method = document.getElementById('dep-method').value.trim() || 'UPI';
+  if (!amount || amount < 100) return toast('Min deposit ₹100', 'error');
+  if (!utr) return toast('UTR required', 'error');
   try {
-    const dash = await api('/admin/dashboard');
-    document.getElementById('admin-dashboard').innerHTML = `
-      <div class="bg-card rounded-xl p-3 border border-white/5"><div class="text-xs text-gray-400">Users</div><div class="text-lg font-bold">${dash.totalUsers}</div></div>
-      <div class="bg-card rounded-xl p-3 border border-white/5"><div class="text-xs text-gray-400">Today GGR</div><div class="text-lg font-bold">₹${dash.todayGGR}</div></div>
-      <div class="bg-card rounded-xl p-3 border border-white/5"><div class="text-xs text-gray-400">Pending Dep</div><div class="text-lg font-bold">${dash.pendingDeposits}</div></div>
-      <div class="bg-card rounded-xl p-3 border border-white/5"><div class="text-xs text-gray-400">Pending WD</div><div class="text-lg font-bold">${dash.pendingWithdraws}</div></div>
-    `;
-
-    const deps = await api('/admin/deposits?status=PENDING');
-    const wds = await api('/admin/withdrawals?status=PENDING');
-    let html = `
-      <div class="font-semibold text-sm mt-2">Quick credit (offline / outside payment)</div>
-      <div class="bg-card rounded-xl p-3 border border-white/5 space-y-2 text-xs">
-        <input id="credit-tg" placeholder="User Telegram ID (numbers only)" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-        <input id="credit-amt" type="number" placeholder="Amount (+ credit / − debit)" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-        <input id="credit-utr" placeholder="UTR / note (optional)" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-        <input id="credit-reason" placeholder="Reason (required)" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-        <button onclick="doQuickCredit()" class="w-full py-2 rounded-lg bg-green-600 font-semibold">Add / Adjust balance</button>
-      </div>
-      <div class="font-semibold text-sm mt-3">Pending deposits</div>`;
-    deps.forEach(d => {
-      html += `<div class="bg-card rounded-lg p-3 border border-white/5">
-        <div class="text-xs">Requested ₹${d.amount} · ${d.method} · ${d.username || d.telegram_id}</div>
-        <div class="text-[10px] text-gray-500">UTR: ${d.utr || '—'} · TG: ${d.telegram_id}</div>
-        <input id="dep-actual-${d.id}" type="number" placeholder="Actual received (if different)" value="${d.amount}" class="w-full mt-1 bg-white/5 border border-white/10 rounded px-2 py-1 text-xs" />
-        <input id="dep-note-${d.id}" placeholder="Note (optional)" class="w-full mt-1 bg-white/5 border border-white/10 rounded px-2 py-1 text-xs" />
-        <div class="flex gap-2 mt-2">
-          <button onclick="approveDep('${d.id}')" class="flex-1 py-1 rounded bg-green-600 text-xs">Approve</button>
-          <button onclick="rejectDep('${d.id}')" class="flex-1 py-1 rounded bg-red-600 text-xs">Reject</button>
-        </div>
-      </div>`;
+    const res = await fetch(`${API}/api/wallet/deposit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ amount, method, utr }),
     });
-    wds.forEach(w => {
-      html += `<div class="bg-card rounded-lg p-3 border border-white/5">
-        <div class="text-xs">Withdraw ₹${w.amount} · ${w.address}</div>
-        <div class="flex gap-2 mt-2">
-          <button onclick="approveWd('${w.id}')" class="flex-1 py-1 rounded bg-green-600 text-xs">Mark Paid</button>
-          <button onclick="rejectWd('${w.id}')" class="flex-1 py-1 rounded bg-red-600 text-xs">Reject</button>
-        </div>
-      </div>`;
-    });
-    if (!deps.length && !wds.length) html += '<div class="text-gray-500 text-sm">No pending deposit/withdraw</div>';
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error);
+    toast('Deposit request submitted', 'success');
+    document.getElementById('wallet-form-area').classList.add('hidden');
+  } catch (e) { toast(e.message, 'error'); }
+};
 
-    // Support tickets (staff inbox)
-    try {
-      const tickets = await api('/admin/tickets?status=OPEN');
-      html += `<div class="font-semibold text-sm mt-4">Open support tickets</div>`;
-      if (!tickets.length) html += '<div class="text-gray-500 text-xs">No open tickets</div>';
-      tickets.forEach(t => {
-        html += `<div class="bg-card rounded-lg p-3 border border-white/5 text-xs">
-          <div class="font-medium">${t.subject}</div>
-          <div class="text-gray-500">${t.username || t.telegram_id} · bal ₹${t.balance}</div>
-          <input id="tkt-reply-${t.id}" placeholder="Reply to user…" class="w-full mt-1 bg-white/5 border border-white/10 rounded px-2 py-1" />
-          <div class="flex gap-2 mt-1">
-            <button onclick="staffReplyTicket('${t.id}')" class="flex-1 py-1 rounded bg-accent text-xs">Reply</button>
-            <button onclick="staffCloseTicket('${t.id}')" class="flex-1 py-1 rounded bg-white/10 text-xs">Close</button>
+function showWithdrawForm() {
+  const area = document.getElementById('wallet-form-area');
+  if (!area) return;
+  area.classList.remove('hidden');
+  area.innerHTML = `
+    <div class="glass-card p-4 space-y-3">
+      <div class="font-bold text-sm">Withdraw</div>
+      <input id="wd-amount" type="number" placeholder="Amount (₹)" class="form-input" min="100" />
+      <input id="wd-address" placeholder="UPI ID / USDT address" class="form-input" />
+      <button onclick="submitWithdraw()" class="btn-primary w-full py-3 text-sm">Request Withdrawal</button>
+    </div>
+  `;
+}
+
+window.submitWithdraw = async function () {
+  const amount = parseFloat(document.getElementById('wd-amount').value);
+  const address = document.getElementById('wd-address').value.trim();
+  if (!amount || amount < 100) return toast('Min withdrawal ₹100', 'error');
+  if (!address) return toast('Address required', 'error');
+  try {
+    const res = await fetch(`${API}/api/wallet/withdraw`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ amount, method: 'UPI', address }),
+    });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error);
+    toast('Withdrawal requested', 'success');
+    updateBalance(j.balance);
+    document.getElementById('wallet-form-area').classList.add('hidden');
+  } catch (e) { toast(e.message, 'error'); }
+};
+
+/* ─── HISTORY ──────────────────────────────────────────────── */
+async function loadHistory(tab = 'bets') {
+  const list = document.getElementById('history-list');
+  if (!list) return;
+  try {
+    if (tab === 'bets') {
+      const res = await fetch(`${API}/api/game/my-bets?limit=50`, { credentials: 'include' });
+      const bets = await res.json();
+      list.innerHTML = (bets || []).map((b) => `
+        <div class="glass-card p-3 flex items-center justify-between text-sm">
+          <div>
+            <div class="font-bold">${b.selection} <span class="text-[10px] text-white/40 ml-1">${b.game_type}</span></div>
+            <div class="text-[10px] text-white/40 mt-0.5">${new Date(b.created_at).toLocaleString()}</div>
           </div>
-        </div>`;
-      });
-    } catch (_) {}
-
-    // Staff management (owner)
-    if (state.staff?.isSuperAdmin) {
-      try {
-        const staffList = await api('/admin/staff');
-        html += `<div class="font-semibold text-sm mt-4">Support staff</div>`;
-        staffList.forEach(s => {
-          html += `<div class="bg-card rounded-lg p-2 border border-white/5 text-xs flex justify-between items-center">
-            <span>${s.name || '—'} · ${s.telegram_id} · ${s.is_active ? 'ON' : 'OFF'}</span>
-            <button onclick="removeStaff('${s.id}')" class="px-2 py-1 rounded bg-red-600/80 text-[10px]">Remove</button>
-          </div>`;
-        });
-        html += `<div class="bg-card rounded-xl p-3 border border-white/5 space-y-2 text-xs mt-2">
-          <div class="font-semibold">Add support person</div>
-          <input id="staff-tg" placeholder="Their Telegram ID" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-          <input id="staff-name" placeholder="Display name" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-          <button onclick="addStaff()" class="w-full py-2 rounded-lg bg-accent font-semibold">Add staff</button>
-        </div>`;
-      } catch (_) {}
+          <div class="text-right">
+            <div class="font-mono font-bold">₹${(b.amount || 0).toFixed(2)}</div>
+            <div class="text-[10px] ${b.status === 'WON' ? 'text-green' : b.status === 'LOST' ? 'text-red' : 'text-gold'}">${b.status}</div>
+          </div>
+        </div>
+      `).join('') || '<div class="text-center text-white/40 text-xs py-4">No bets yet</div>';
+    } else {
+      const res = await fetch(`${API}/api/wallet/balance`, { credentials: 'include' });
+      const data = await res.json();
+      list.innerHTML = (data.transactions || []).map((t) => `
+        <div class="glass-card p-3 flex items-center justify-between text-sm">
+          <div>
+            <div class="font-semibold">${t.type}</div>
+            <div class="text-[10px] text-white/40 mt-0.5">${new Date(t.created_at).toLocaleString()}</div>
+          </div>
+          <div class="font-mono font-bold ${t.amount >= 0 ? 'text-green' : 'text-red'}">${t.amount >= 0 ? '+' : ''}₹${Math.abs(t.amount).toFixed(2)}</div>
+        </div>
+      `).join('') || '<div class="text-center text-white/40 text-xs py-4">No transactions yet</div>';
     }
-
-    // Payment methods manager
-    const methods = await api('/admin/payment-methods');
-    html += `<div class="font-semibold text-sm mt-4">Payment methods (shown on Deposit)</div>`;
-    methods.forEach(m => {
-      const on = m.is_active ? 'ON' : 'OFF';
-      const onCls = m.is_active ? 'bg-green-600' : 'bg-gray-600';
-      html += `<div class="bg-card rounded-lg p-3 border border-white/5 text-xs space-y-1">
-        <div class="flex justify-between items-center">
-          <b>${m.name}</b> <span class="text-gray-400">${m.type}</span>
-        </div>
-        <div class="break-all text-gray-300">${m.account_id}</div>
-        ${m.account_name ? `<div>Name: ${m.account_name}</div>` : ''}
-        ${m.network ? `<div>Network: ${m.network}</div>` : ''}
-        <div class="flex gap-2 mt-2">
-          <button onclick="togglePayMethod('${m.id}')" class="flex-1 py-1 rounded ${onCls} text-xs">${on}</button>
-          <button onclick="editPayMethod('${m.id}')" class="flex-1 py-1 rounded bg-white/10 text-xs">Edit</button>
-          <button onclick="deletePayMethod('${m.id}')" class="flex-1 py-1 rounded bg-red-600/80 text-xs">Delete</button>
-        </div>
-      </div>`;
-    });
-    html += `<button onclick="showAddPayMethod()" class="w-full py-2 rounded-xl bg-accent font-semibold text-sm mt-2">+ Add payment method</button>`;
-    html += `<div id="admin-pm-form" class="hidden mt-2"></div>`;
-
-    // Game settings
-    const cfg = await api('/admin/config');
-    html += `<div class="font-semibold text-sm mt-4">Game & limits (change anytime)</div>
-    <div class="bg-card rounded-xl p-3 border border-white/5 space-y-2 text-xs" id="admin-cfg-form">
-      <div class="grid grid-cols-2 gap-2">
-        <label>Colour payout<input id="cfg-colour_payout" type="number" step="0.01" value="${cfg.colour_payout}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Number payout<input id="cfg-number_payout" type="number" step="0.01" value="${cfg.number_payout}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Min bet<input id="cfg-min_bet" type="number" value="${cfg.min_bet}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Max bet<input id="cfg-max_bet" type="number" value="${cfg.max_bet}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Min deposit<input id="cfg-min_deposit" type="number" value="${cfg.min_deposit || 100}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Max deposit<input id="cfg-max_deposit" type="number" value="${cfg.max_deposit || 100000}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Min withdraw<input id="cfg-min_withdraw" type="number" value="${cfg.min_withdraw}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Max withdraw<input id="cfg-max_withdraw" type="number" value="${cfg.max_withdraw || 50000}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Round sec<input id="cfg-round_duration_sec" type="number" value="${cfg.round_duration_sec}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Betting sec<input id="cfg-betting_window_sec" type="number" value="${cfg.betting_window_sec}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Currency<input id="cfg-currency" value="${cfg.currency || 'INR'}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-        <label>Symbol<input id="cfg-currency_symbol" value="${cfg.currency_symbol || '₹'}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-      </div>
-      <label class="block">Site name<input id="cfg-site_name" value="${cfg.site_name || ''}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5" /></label>
-      <label class="block">Deposit notice<textarea id="cfg-deposit_notice" rows="2" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5">${cfg.deposit_notice || ''}</textarea></label>
-      <label class="block">Withdraw notice<textarea id="cfg-withdraw_notice" rows="2" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1 mt-0.5">${cfg.withdraw_notice || ''}</textarea></label>
-      <label class="flex items-center gap-2"><input id="cfg-maintenance_mode" type="checkbox" ${cfg.maintenance_mode ? 'checked' : ''}/> Maintenance mode</label>
-      <button onclick="saveConfig()" class="w-full py-2 rounded-lg bg-accent font-semibold">Save settings</button>
-    </div>`;
-
-    document.getElementById('admin-pending').innerHTML = html;
-  } catch (e) {
-    document.getElementById('admin-dashboard').innerHTML = `<div class="text-red-400 text-sm col-span-2">${e.message}</div>`;
-  }
+  } catch {}
 }
 
-async function saveConfig() {
-  const body = {
-    colour_payout: Number(document.getElementById('cfg-colour_payout').value),
-    number_payout: Number(document.getElementById('cfg-number_payout').value),
-    min_bet: Number(document.getElementById('cfg-min_bet').value),
-    max_bet: Number(document.getElementById('cfg-max_bet').value),
-    min_deposit: Number(document.getElementById('cfg-min_deposit').value),
-    max_deposit: Number(document.getElementById('cfg-max_deposit').value),
-    min_withdraw: Number(document.getElementById('cfg-min_withdraw').value),
-    max_withdraw: Number(document.getElementById('cfg-max_withdraw').value),
-    round_duration_sec: Number(document.getElementById('cfg-round_duration_sec').value),
-    betting_window_sec: Number(document.getElementById('cfg-betting_window_sec').value),
-    currency: document.getElementById('cfg-currency').value,
-    currency_symbol: document.getElementById('cfg-currency_symbol').value,
-    site_name: document.getElementById('cfg-site_name').value,
-    deposit_notice: document.getElementById('cfg-deposit_notice').value,
-    withdraw_notice: document.getElementById('cfg-withdraw_notice').value,
-    maintenance_mode: document.getElementById('cfg-maintenance_mode').checked ? 1 : 0
-  };
-  try {
-    await api('/admin/config', { method: 'POST', body });
-    toast('Settings saved');
-  } catch (e) { toast(e.message); }
-}
-
-function showAddPayMethod(edit) {
-  const el = document.getElementById('admin-pm-form');
-  el.classList.remove('hidden');
-  const m = edit || {};
-  el.innerHTML = `
-    <div class="bg-card rounded-xl p-3 border border-white/5 space-y-2 text-xs">
-      <div class="font-semibold">${m.id ? 'Edit' : 'Add'} payment method</div>
-      <select id="pm-type" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1">
-        <option value="UPI" ${m.type==='UPI'?'selected':''}>UPI</option>
-        <option value="USDT" ${m.type==='USDT'?'selected':''}>USDT</option>
-        <option value="BANK" ${m.type==='BANK'?'selected':''}>Bank</option>
-        <option value="OTHER" ${m.type==='OTHER'?'selected':''}>Other</option>
-      </select>
-      <input id="pm-name" placeholder="Display name (e.g. PhonePe UPI)" value="${m.name||''}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-      <input id="pm-account_name" placeholder="Account holder name" value="${m.account_name||''}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-      <input id="pm-account_id" placeholder="UPI ID / Wallet / Account no" value="${m.account_id||''}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-      <input id="pm-network" placeholder="Network (e.g. TRC20) optional" value="${m.network||''}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-      <textarea id="pm-instructions" placeholder="Instructions for users" rows="2" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1">${m.instructions||''}</textarea>
-      <input id="pm-sort" type="number" placeholder="Sort order" value="${m.sort_order||0}" class="w-full bg-white/5 border border-white/10 rounded px-2 py-1" />
-      <button onclick="savePayMethod('${m.id||''}')" class="w-full py-2 rounded-lg bg-green-600 font-semibold">Save method</button>
-    </div>`;
-}
-
-async function savePayMethod(id) {
-  const body = {
-    type: document.getElementById('pm-type').value,
-    name: document.getElementById('pm-name').value,
-    account_name: document.getElementById('pm-account_name').value,
-    account_id: document.getElementById('pm-account_id').value,
-    network: document.getElementById('pm-network').value,
-    instructions: document.getElementById('pm-instructions').value,
-    sort_order: Number(document.getElementById('pm-sort').value) || 0,
-    is_active: 1
-  };
-  try {
-    if (id) await api('/admin/payment-methods/' + id, { method: 'PUT', body });
-    else await api('/admin/payment-methods', { method: 'POST', body });
-    toast('Payment method saved');
-    loadAdmin();
-  } catch (e) { toast(e.message); }
-}
-
-async function togglePayMethod(id) {
-  try { await api('/admin/payment-methods/' + id + '/toggle', { method: 'POST' }); loadAdmin(); }
-  catch (e) { toast(e.message); }
-}
-
-async function deletePayMethod(id) {
-  if (!confirm('Delete this payment method?')) return;
-  try { await api('/admin/payment-methods/' + id, { method: 'DELETE' }); loadAdmin(); }
-  catch (e) { toast(e.message); }
-}
-
-async function editPayMethod(id) {
-  try {
-    const all = await api('/admin/payment-methods');
-    const m = all.find(x => x.id === id);
-    if (m) showAddPayMethod(m);
-  } catch (e) { toast(e.message); }
-}
-
-async function approveDep(id) {
-  const actual = document.getElementById('dep-actual-' + id)?.value;
-  const note = document.getElementById('dep-note-' + id)?.value;
-  try {
-    const r = await api('/admin/deposits/' + id + '/approve', {
-      method: 'POST',
-      body: { actual_amount: actual, note }
-    });
-    toast('Credited ₹' + (r.credited ?? actual));
-    loadAdmin();
-  } catch (e) { toast(e.message); }
-}
-async function rejectDep(id) {
-  const note = document.getElementById('dep-note-' + id)?.value || '';
-  await api('/admin/deposits/' + id + '/reject', { method: 'POST', body: { note } });
-  toast('Rejected');
-  loadAdmin();
-}
-async function approveWd(id) { await api('/admin/withdrawals/' + id + '/approve', { method: 'POST' }); toast('Marked paid'); loadAdmin(); }
-async function rejectWd(id) { await api('/admin/withdrawals/' + id + '/reject', { method: 'POST', body: {} }); toast('Rejected + refunded'); loadAdmin(); }
-
-async function doQuickCredit() {
-  try {
-    const r = await api('/admin/credit', {
-      method: 'POST',
-      body: {
-        telegram_id: document.getElementById('credit-tg').value.trim(),
-        amount: document.getElementById('credit-amt').value,
-        utr: document.getElementById('credit-utr').value,
-        reason: document.getElementById('credit-reason').value
-      }
-    });
-    toast(`Done. New balance ₹${r.balance} (${r.user?.username || r.user?.telegramId})`);
-    loadAdmin();
-  } catch (e) { toast(e.message); }
-}
-
-// ---------- User Support ----------
+/* ─── SUPPORT ──────────────────────────────────────────────── */
 async function loadSupport() {
+  const list = document.getElementById('support-tickets-list');
+  if (!list) return;
   try {
-    const tickets = await api('/support/tickets');
-    const list = document.getElementById('support-list');
-    list.innerHTML = tickets.map(t => `
-      <button onclick="openTicket('${t.id}')" class="w-full text-left bg-card rounded-lg p-3 border border-white/5">
-        <div class="font-medium text-sm">${t.subject}</div>
-        <div class="text-[10px] text-gray-500">${t.status} · ${t.updated_at}</div>
-      </button>
-    `).join('') || '<div class="text-gray-500 text-sm">No tickets yet</div>';
-  } catch (e) { toast(e.message); }
+    const res = await fetch(`${API}/api/support/tickets`, { credentials: 'include' });
+    const tickets = await res.json();
+    list.innerHTML = (tickets || []).map((t) => `
+      <div class="glass-card p-3 cursor-pointer" onclick="openTicket('${t.id}')">
+        <div class="flex justify-between">
+          <div class="font-semibold text-sm">${t.subject}</div>
+          <div class="text-[10px] text-white/40">${t.status}</div>
+        </div>
+        <div class="text-[10px] text-white/40 mt-1">${new Date(t.updated_at).toLocaleString()}</div>
+      </div>
+    `).join('') || '<div class="text-center text-white/40 text-xs py-4">No tickets yet</div>';
+  } catch {}
 }
 
-async function createTicket() {
+window.createTicket = async function () {
+  const subject = document.getElementById('sup-subject').value.trim();
+  const message = document.getElementById('sup-message').value.trim();
+  if (!subject || !message) return toast('Subject and message required', 'error');
   try {
-    await api('/support/tickets', {
+    const res = await fetch(`${API}/api/support/tickets`, {
       method: 'POST',
-      body: {
-        subject: document.getElementById('sup-subject').value,
-        message: document.getElementById('sup-message').value
-      }
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ subject, message }),
     });
-    toast('Ticket sent');
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error);
+    toast('Ticket created', 'success');
     document.getElementById('sup-subject').value = '';
     document.getElementById('sup-message').value = '';
     loadSupport();
-  } catch (e) { toast(e.message); }
-}
+  } catch (e) { toast(e.message, 'error'); }
+};
 
-async function openTicket(id) {
+window.openTicket = async function (id) {
   try {
-    const data = await api('/support/tickets/' + id);
-    const el = document.getElementById('support-thread');
-    el.classList.remove('hidden');
-    el.innerHTML = `
-      <div class="font-semibold text-sm">${data.ticket.subject} · ${data.ticket.status}</div>
-      <div class="space-y-2 max-h-60 overflow-y-auto">
-        ${data.messages.map(m => `
-          <div class="text-xs p-2 rounded-lg ${m.sender_type === 'USER' ? 'bg-white/5' : 'bg-accent/20'}">
-            <div class="text-[10px] text-gray-500">${m.sender_type} · ${m.created_at}</div>
-            <div>${m.message}</div>
+    const res = await fetch(`${API}/api/support/tickets/${id}`, { credentials: 'include' });
+    const data = await res.json();
+    const thread = document.getElementById('support-thread');
+    if (!thread) return;
+    thread.classList.remove('hidden');
+    thread.innerHTML = `
+      <div class="glass-card p-4 space-y-2">
+        <div class="font-bold">${data.ticket.subject}</div>
+        ${(data.messages || []).map((m) => `
+          <div class="p-3 rounded-xl ${m.sender_type === 'USER' ? 'bg-primary/10' : 'bg-white/5'}">
+            <div class="text-[10px] text-white/40">${m.sender_type}</div>
+            <div class="text-sm mt-1">${m.message}</div>
           </div>
         `).join('')}
       </div>
-      ${data.ticket.status !== 'CLOSED' ? `
-        <textarea id="sup-reply" rows="2" placeholder="Reply…" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"></textarea>
-        <button onclick="replyTicket('${id}')" class="w-full py-2 rounded-lg bg-accent text-sm font-semibold">Reply</button>
-      ` : ''}
     `;
-  } catch (e) { toast(e.message); }
-}
+    thread.scrollIntoView({ behavior: 'smooth' });
+  } catch {}
+};
 
-async function replyTicket(id) {
+/* ─── ADMIN ────────────────────────────────────────────────── */
+async function loadAdmin() {
   try {
-    await api('/support/tickets/' + id + '/reply', {
-      method: 'POST',
-      body: { message: document.getElementById('sup-reply').value }
+    const initData = TG?.initData || '';
+    const res = await fetch(`${API}/api/admin/dashboard`, {
+      credentials: 'include',
+      headers: initData ? { 'x-telegram-init-data': initData } : {},
     });
-    openTicket(id);
-    loadSupport();
-  } catch (e) { toast(e.message); }
+    if (!res.ok) throw new Error('Admin access required');
+    const d = await res.json();
+    document.getElementById('adm-users').textContent = d.totalUsers || 0;
+    document.getElementById('adm-rounds').textContent = d.totalRounds || 0;
+    document.getElementById('adm-pendd').textContent = d.pendingDeposits || 0;
+    document.getElementById('adm-pendw').textContent = d.pendingWithdraws || 0;
+    document.getElementById('adm-staked').textContent = `₹${(d.todayStaked || 0).toFixed(0)}`;
+    document.getElementById('adm-paid').textContent = `₹${(d.todayPayouts || 0).toFixed(0)}`;
+    document.getElementById('adm-ggr').textContent = `₹${(d.todayGGR || 0).toFixed(0)}`;
+  } catch (e) { toast('Admin access required', 'error'); }
 }
 
-async function staffReplyTicket(id) {
-  try {
-    await api('/admin/tickets/' + id + '/reply', {
-      method: 'POST',
-      body: { message: document.getElementById('tkt-reply-' + id).value, status: 'PENDING_USER' }
-    });
-    toast('Replied');
-    loadAdmin();
-  } catch (e) { toast(e.message); }
-}
-
-async function staffCloseTicket(id) {
-  try {
-    await api('/admin/tickets/' + id + '/close', { method: 'POST' });
-    toast('Closed');
-    loadAdmin();
-  } catch (e) { toast(e.message); }
-}
-
-async function addStaff() {
-  try {
-    await api('/admin/staff', {
-      method: 'POST',
-      body: {
-        telegram_id: document.getElementById('staff-tg').value.trim(),
-        name: document.getElementById('staff-name').value.trim()
-      }
-    });
-    toast('Staff added');
-    loadAdmin();
-  } catch (e) { toast(e.message); }
-}
-
-async function removeStaff(id) {
-  if (!confirm('Remove this support person?')) return;
-  try {
-    await api('/admin/staff/' + id, { method: 'DELETE' });
-    toast('Removed');
-    loadAdmin();
-  } catch (e) { toast(e.message); }
-}
-
-async function downloadBackup() {
-  try {
-    const r = await fetch('/api/admin/export', {
-      headers: {
-        Authorization: 'Bearer ' + state.token,
-        'X-Telegram-Init-Data': tg?.initData || ''
-      },
-      credentials: 'include'
-    });
-    if (!r.ok) throw new Error('Export failed');
-    const blob = await r.blob();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'backup.json';
-    a.click();
-    toast('Backup downloaded');
-  } catch (e) { toast(e.message); }
+function downloadBackup() {
+  const initData = TG?.initData || '';
+  window.open(`${API}/api/admin/export?initData=${encodeURIComponent(initData)}`, '_blank');
 }
 
 async function restoreBackup() {
   const file = document.getElementById('backup-file').files[0];
-  if (!file) return toast('Select a file');
+  if (!file) return toast('Choose a file first', 'error');
   const fd = new FormData();
   fd.append('backup', file);
   try {
-    const headers = {};
-    if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-    if (tg?.initData) headers['X-Telegram-Init-Data'] = tg.initData;
-    const r = await fetch('/api/admin/restore', { method: 'POST', headers, body: fd, credentials: 'include' });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error);
-    toast(data.message);
-  } catch (e) { toast(e.message); }
+    const initData = TG?.initData || '';
+    const res = await fetch(`${API}/api/admin/restore`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: initData ? { 'x-telegram-init-data': initData } : {},
+      body: fd,
+    });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error);
+    toast(j.message || 'Restored', 'success');
+  } catch (e) { toast(e.message, 'error'); }
 }
 
-// ---------- Results ticker ----------
-async function loadTicker() {
-  try {
-    const results = await api('/game/results?limit=10');
-    const el = document.getElementById('ticker');
-    el.innerHTML = results.map(r => {
-      const res = r.winning_colour || r.winning_number || '—';
-      const color = res === 'RED' ? 'text-red-400' : res === 'GREEN' ? 'text-green-400' : 'text-amber-400';
-      return `<span class="px-2 py-1 rounded-lg bg-white/5 ${color} font-mono text-xs whitespace-nowrap">${res}</span>`;
-    }).join('');
-  } catch (_) {}
+/* ─── MISC ─────────────────────────────────────────────────── */
+function copyRefer() {
+  const input = document.getElementById('refer-code');
+  if (!input) return;
+  input.select();
+  document.execCommand('copy');
+  toast('Referral link copied', 'success');
 }
 
-// ---------- Boot ----------
-loadTicker();
-setInterval(loadTicker, 15000);
-tryRestoreSession();
+async function logout() {
+  await fetch(`${API}/api/auth/logout`, { method: 'POST', credentials: 'include' });
+  location.reload();
+}
 
-// For testing outside Telegram you can set a mock admin id
-window.__ADMIN_ID = ''; // set from env if needed via a small config endpoint later
+/* ─── BACK BUTTON ──────────────────────────────────────────── */
+if (TG) TG.BackButton?.onClick(() => {
+  if (state.currentView !== 'game') switchView('game');
+  else TG.close();
+});
