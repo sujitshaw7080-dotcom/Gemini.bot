@@ -48,6 +48,7 @@ function acceptAge() {
   document.getElementById('age-gate').classList.add('hidden');
   if (state.user) enterApp();
 }
+startWinnerTicker();
 
 /* ─── AUTH ─────────────────────────────────────────────────── */
 async function login() {
