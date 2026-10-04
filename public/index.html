@@ -2,8 +2,9 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Colour Predict – Telegram Mini App</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#08090D" />
+  <title>Colour Predict</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -12,229 +13,445 @@
       theme: {
         extend: {
           colors: {
-            bg: '#0b0f19',
-            card: '#121826',
-            accent: '#6366f1',
-            red: '#ef4444',
-            green: '#22c55e'
-          }
-        }
-      }
-    }
+            bg: '#08090D',
+            surface: '#10141F',
+            surface2: '#171B2A',
+            border: 'rgba(255,255,255,0.06)',
+            primary: '#6B5EFF',
+            red: '#FF4757',
+            green: '#00D68F',
+            gold: '#FFB800',
+            violet: '#B14EFF',
+          },
+          fontFamily: {
+            sans: ['Inter', 'SF Pro Display', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
+          },
+        },
+      },
+    };
   </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/app.css" />
 </head>
 <body class="bg-bg text-white min-h-screen font-sans antialiased">
-  <!-- Age Gate -->
-  <div id="age-gate" class="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4 hidden">
-    <div class="bg-card rounded-2xl p-6 max-w-sm w-full text-center border border-white/10">
-      <h2 class="text-xl font-bold mb-2">18+ Only</h2>
-      <p class="text-gray-400 text-sm mb-6">This is a real-money prediction game. You must be 18 or older to continue.</p>
-      <button onclick="acceptAge()" class="w-full py-3 rounded-xl bg-accent font-semibold">I am 18+</button>
-      <p class="text-xs text-gray-500 mt-4">Play responsibly. Gambling involves risk.</p>
+
+  <!-- ═══════════════ OVERLAYS ═══════════════ -->
+
+  <!-- Loading overlay -->
+  <div id="loading-overlay" class="fixed inset-0 z-[100] bg-bg flex items-center justify-center">
+    <div class="text-center">
+      <div class="spinner mb-4"></div>
+      <div class="text-sm text-white/40">Loading...</div>
     </div>
   </div>
 
-  <!-- App Shell -->
-  <div id="app" class="max-w-lg mx-auto min-h-screen flex flex-col">
+  <!-- Age gate -->
+  <div id="age-gate" class="fixed inset-0 z-[95] bg-black/95 backdrop-blur-md flex items-center justify-center p-6 hidden">
+    <div class="glass-card p-6 max-w-sm w-full text-center">
+      <div class="text-4xl mb-3">🔞</div>
+      <h2 class="text-xl font-black mb-2">18+ Only</h2>
+      <p class="text-white/60 text-sm mb-6 leading-relaxed">
+        This is a real-money prediction game. You must be 18 or older to continue.
+      </p>
+      <button onclick="acceptAge()" class="btn-primary w-full py-3.5">
+        I am 18 or older
+      </button>
+      <p class="text-[11px] text-white/30 mt-4 leading-relaxed">
+        Play responsibly. Gambling involves financial risk.
+      </p>
+    </div>
+  </div>
+
+  <!-- Win/Loss overlay -->
+  <div id="result-overlay" class="fixed inset-0 z-[90] pointer-events-none flex items-center justify-center hidden">
+    <div id="result-card" class="result-card">
+      <div id="result-emoji" class="text-6xl mb-3">🎉</div>
+      <div id="result-title" class="text-2xl font-black tracking-wide">YOU WON</div>
+      <div id="result-amount" class="text-3xl font-black mt-2 tabular-nums">₹0.00</div>
+      <div id="result-sub" class="text-xs mt-2 opacity-70">RED · #5</div>
+    </div>
+  </div>
+
+  <!-- Global toast -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[110] px-4 py-2.5 rounded-xl text-sm font-medium shadow-2xl transition-all duration-300 opacity-0 pointer-events-none"></div>
+
+  <!-- ═══════════════ APP SHELL ═══════════════ -->
+
+  <div id="app" class="max-w-lg mx-auto min-h-screen flex flex-col relative">
+
     <!-- Header -->
-    <header class="sticky top-0 z-40 bg-bg/80 backdrop-blur border-b border-white/5 px-4 py-3 flex items-center justify-between">
-      <div class="flex items-center gap-2">
-        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center font-bold text-sm">CP</div>
-        <span class="font-semibold">Colour Predict</span>
+    <header id="app-header" class="app-header hidden">
+      <div class="flex items-center gap-2.5">
+        <div class="logo-badge">CP</div>
+        <div>
+          <div class="font-bold text-[15px] leading-none">Colour Predict</div>
+          <div class="text-[10px] text-white/40 leading-none mt-0.5">Fast · Fair · Fun</div>
+        </div>
       </div>
-      <div id="balance-display" class="text-right">
-        <div class="text-xs text-gray-400">Balance</div>
-        <div class="font-bold text-green-400" id="balance-value">₹0.00</div>
+      <div id="balance-pill" class="balance-pill">
+        <span class="text-white/40 text-[10px] uppercase tracking-wider">Balance</span>
+        <span id="balance-value" class="font-bold tabular-nums text-green">₹0.00</span>
       </div>
     </header>
 
-    <!-- Main Content -->
-    <main class="flex-1 p-4 pb-24" id="main-content">
-      <!-- Landing / Login -->
-      <section id="view-landing" class="space-y-6">
-        <div class="text-center pt-6">
-          <h1 class="text-3xl font-bold bg-gradient-to-r from-indigo-400 to-pink-400 bg-clip-text text-transparent">Predict & Win</h1>
-          <p class="text-gray-400 mt-2 text-sm">Real-time colour & number prediction</p>
+    <!-- Live ticker (only in game view) -->
+    <div id="live-ticker" class="live-ticker hidden">
+      <div class="ticker-scroll" id="ticker-items">
+        <div class="ticker-item placeholder">Loading results...</div>
+      </div>
+    </div>
+
+    <!-- Main -->
+    <main id="main-content" class="flex-1 pb-28 px-4">
+
+      <!-- ═══ VIEW: LANDING ═══ -->
+      <section data-view="landing" class="view pt-8 space-y-6">
+        <div class="text-center">
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary/10 border border-primary/20 text-primary text-[11px] font-semibold uppercase tracking-wider mb-4">
+            <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
+            Live Now
+          </div>
+          <h1 class="text-[32px] font-black leading-tight tracking-tight">
+            Predict. <span class="text-red">Play.</span> <span class="text-green">Win.</span>
+          </h1>
+          <p class="text-white/50 text-sm mt-3 max-w-xs mx-auto leading-relaxed">
+            The fastest colour prediction game on Telegram. Live rounds every 60 seconds.
+          </p>
         </div>
 
-        <div class="bg-card/60 backdrop-blur rounded-2xl p-4 border border-white/5">
-          <div class="text-xs text-gray-400 mb-2">Live results</div>
-          <div id="ticker" class="flex gap-2 overflow-x-auto pb-1 text-sm"></div>
-        </div>
-
+        <!-- Payout cards -->
         <div class="grid grid-cols-2 gap-3">
-          <div class="bg-card rounded-xl p-4 border border-white/5 text-center">
-            <div class="text-2xl font-bold text-red-400">1.96x</div>
-            <div class="text-xs text-gray-400 mt-1">Colour Mode</div>
+          <div class="payout-card red">
+            <div class="payout-icon">🔴</div>
+            <div class="payout-label">Colour</div>
+            <div class="payout-value">1.96x</div>
           </div>
-          <div class="bg-card rounded-xl p-4 border border-white/5 text-center">
-            <div class="text-2xl font-bold text-amber-400">6.45x</div>
-            <div class="text-xs text-gray-400 mt-1">Number Mode</div>
-          </div>
-        </div>
-
-        <div class="space-y-3 text-sm text-gray-300">
-          <div class="flex gap-3 items-start">
-            <span class="bg-accent/20 text-accent w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold">1</span>
-            <div>Login with Telegram</div>
-          </div>
-          <div class="flex gap-3 items-start">
-            <span class="bg-accent/20 text-accent w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold">2</span>
-            <div>Add funds (UPI / USDT)</div>
-          </div>
-          <div class="flex gap-3 items-start">
-            <span class="bg-accent/20 text-accent w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold">3</span>
-            <div>Predict & win instantly</div>
+          <div class="payout-card green">
+            <div class="payout-icon">🔢</div>
+            <div class="payout-label">Number</div>
+            <div class="payout-value">6.45x</div>
           </div>
         </div>
 
-        <button id="btn-login" onclick="loginWithTelegram()" class="w-full py-4 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 font-bold text-lg shadow-lg shadow-indigo-500/30">
-          Login with Telegram
-        </button>
-
-        <p class="text-center text-xs text-gray-500">18+ · Play responsibly · Instant payouts</p>
-      </section>
-
-      <!-- Game View -->
-      <section id="view-game" class="hidden space-y-4">
-        <!-- Round header -->
-        <div class="bg-card rounded-2xl p-4 border border-white/5">
-          <div class="flex justify-between items-center mb-3">
+        <!-- How it works -->
+        <div class="space-y-3">
+          <h3 class="text-xs font-semibold text-white/40 uppercase tracking-wider">How it works</h3>
+          <div class="step-item">
+            <div class="step-num">1</div>
             <div>
-              <div class="text-xs text-gray-400">Period</div>
-              <div id="period-id" class="font-mono font-semibold">—</div>
+              <div class="font-semibold text-sm">Login with Telegram</div>
+              <div class="text-xs text-white/50 mt-0.5">One tap. No forms, no passwords.</div>
             </div>
-            <div id="status-badge" class="px-3 py-1 rounded-full text-xs font-bold bg-green-500/20 text-green-400">OPEN</div>
           </div>
-          <div class="flex items-center justify-center gap-4">
-            <div id="countdown" class="text-4xl font-bold tabular-nums">00:00</div>
+          <div class="step-item">
+            <div class="step-num">2</div>
+            <div>
+              <div class="font-semibold text-sm">Add funds</div>
+              <div class="text-xs text-white/50 mt-0.5">UPI or USDT · Instant approval</div>
+            </div>
           </div>
-          <div class="mt-2 h-1.5 bg-white/5 rounded-full overflow-hidden">
-            <div id="progress-bar" class="h-full bg-accent transition-all duration-1000" style="width:100%"></div>
-          </div>
-        </div>
-
-        <!-- Mode tabs -->
-        <div class="flex gap-2">
-          <button onclick="setMode('COLOR')" id="tab-color" class="flex-1 py-2 rounded-xl font-semibold bg-accent text-white">Colour</button>
-          <button onclick="setMode('NUMBER')" id="tab-number" class="flex-1 py-2 rounded-xl font-semibold bg-white/5 text-gray-400">Number</button>
-        </div>
-
-        <!-- Colour Panel -->
-        <div id="panel-color" class="space-y-3">
-          <div class="grid grid-cols-2 gap-3">
-            <button onclick="selectOutcome('RED')" id="btn-red" class="relative h-28 rounded-2xl bg-red-600/20 border-2 border-red-500/50 flex flex-col items-center justify-center active:scale-95 transition">
-              <span class="text-2xl font-bold text-red-400">RED</span>
-              <span class="text-xs text-red-300/80">1.96x</span>
-              <div id="pool-red" class="absolute bottom-2 left-2 right-2 text-[10px] text-red-300/60">0%</div>
-            </button>
-            <button onclick="selectOutcome('GREEN')" id="btn-green" class="relative h-28 rounded-2xl bg-green-600/20 border-2 border-green-500/50 flex flex-col items-center justify-center active:scale-95 transition">
-              <span class="text-2xl font-bold text-green-400">GREEN</span>
-              <span class="text-xs text-green-300/80">1.96x</span>
-              <div id="pool-green" class="absolute bottom-2 left-2 right-2 text-[10px] text-green-300/60">0%</div>
-            </button>
+          <div class="step-item">
+            <div class="step-num">3</div>
+            <div>
+              <div class="font-semibold text-sm">Predict & win</div>
+              <div class="text-xs text-white/50 mt-0.5">Payouts land instantly in your wallet.</div>
+            </div>
           </div>
         </div>
 
-        <!-- Number Panel -->
-        <div id="panel-number" class="hidden">
-          <div class="grid grid-cols-4 gap-2" id="number-grid"></div>
-        </div>
-
-        <!-- Chips -->
-        <div class="flex flex-wrap gap-2 justify-center" id="chip-selector">
-          <button onclick="setChip(10)" class="chip px-4 py-2 rounded-full bg-white/5 border border-white/10 text-sm" data-v="10">10</button>
-          <button onclick="setChip(50)" class="chip px-4 py-2 rounded-full bg-white/5 border border-white/10 text-sm" data-v="50">50</button>
-          <button onclick="setChip(100)" class="chip px-4 py-2 rounded-full bg-accent border border-accent text-sm" data-v="100">100</button>
-          <button onclick="setChip(500)" class="chip px-4 py-2 rounded-full bg-white/5 border border-white/10 text-sm" data-v="500">500</button>
-          <button onclick="setChip(1000)" class="chip px-4 py-2 rounded-full bg-white/5 border border-white/10 text-sm" data-v="1000">1K</button>
-        </div>
-
-        <button id="btn-place-bet" onclick="placeBet()" class="w-full py-4 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 font-bold disabled:opacity-40" disabled>
-          Select colour / number
-        </button>
-
-        <div id="my-bets-current" class="text-sm text-gray-400"></div>
+        <p class="text-center text-[10px] text-white/30 leading-relaxed">
+          18+ · Play responsibly · Provably fair rounds
+        </p>
       </section>
+      
+<!-- ═══ VIEW: GAME ═══ -->
+<section data-view="game" class="view hidden pt-4 space-y-4">
 
-      <!-- Wallet View -->
-      <section id="view-wallet" class="hidden space-y-4">
-        <h2 class="text-xl font-bold">Wallet</h2>
-        <div class="bg-card rounded-2xl p-5 border border-white/5 text-center">
-          <div class="text-sm text-gray-400">Available Balance</div>
-          <div class="text-3xl font-bold text-green-400 mt-1" id="wallet-balance">₹0.00</div>
+  <!-- Round card -->
+  <div class="round-card">
+    <div class="flex items-center justify-between mb-3">
+      <div>
+        <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Round</div>
+        <div id="period-id" class="font-mono font-bold text-[15px] mt-0.5">—</div>
+      </div>
+      <div id="status-badge" class="status-badge open">OPEN</div>
+    </div>
+
+    <div class="flex items-center justify-between gap-3">
+      <div class="flex-1 space-y-1.5">
+        <div class="flex items-center gap-2 text-xs">
+          <span class="text-white/40">Pool</span>
+          <span id="pool-total" class="font-bold tabular-nums text-white">₹0</span>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <span class="text-white/40">Players</span>
+          <span id="players-count" class="font-bold tabular-nums text-white">0</span>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <span class="text-white/40">Result</span>
+          <span id="result-inline" class="font-bold text-white/60">Awaiting</span>
+        </div>
+      </div>
+      <div class="countdown-ring">
+        <svg viewBox="0 0 90 90" class="ring-svg">
+          <circle cx="45" cy="45" r="38" stroke="rgba(255,255,255,0.06)" stroke-width="6" fill="none" />
+          <circle id="ring-progress" cx="45" cy="45" r="38" stroke="url(#ring-grad)" stroke-width="6" fill="none"
+            stroke-linecap="round" stroke-dasharray="238.76" stroke-dashoffset="0" />
+          <defs>
+            <linearGradient id="ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#6B5EFF" />
+              <stop offset="100%" stop-color="#B14EFF" />
+            </linearGradient>
+          </defs>
+        </svg>
+        <div class="ring-text">
+          <div id="countdown-text" class="text-2xl font-black tabular-nums leading-none">60</div>
+          <div class="text-[9px] uppercase tracking-widest text-white/40 mt-0.5">Sec</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mode tabs -->
+  <div class="mode-tabs">
+    <button data-mode="COLOR" class="mode-tab active">
+      <span>🎨</span> Colour
+    </button>
+    <button data-mode="NUMBER" class="mode-tab">
+      <span>🔢</span> Number
+    </button>
+  </div>
+
+  <!-- Colour panel -->
+  <div data-panel="COLOR" class="space-y-3">
+    <div class="grid grid-cols-2 gap-3">
+      <button data-selection="RED" class="bet-btn bet-red">
+        <div class="bet-btn-head">
+          <span class="bet-label">RED</span>
+          <span class="bet-rate">1.96x</span>
+        </div>
+        <div class="bet-bar"><div class="bet-bar-fill" data-fill="RED"></div></div>
+        <div class="bet-stats">
+          <span data-pct="RED">0%</span>
+          <span data-total="RED">₹0</span>
+        </div>
+        <div class="bet-mine hidden" data-mine="RED">✓ YOUR BET</div>
+      </button>
+      <button data-selection="GREEN" class="bet-btn bet-green">
+        <div class="bet-btn-head">
+          <span class="bet-label">GREEN</span>
+          <span class="bet-rate">1.96x</span>
+        </div>
+        <div class="bet-bar"><div class="bet-bar-fill" data-fill="GREEN"></div></div>
+        <div class="bet-stats">
+          <span data-pct="GREEN">0%</span>
+          <span data-total="GREEN">₹0</span>
+        </div>
+        <div class="bet-mine hidden" data-mine="GREEN">✓ YOUR BET</div>
+      </button>
+    </div>
+  </div>
+
+  <!-- Number panel -->
+  <div data-panel="NUMBER" class="hidden">
+    <div class="number-grid" id="number-grid"></div>
+  </div>
+
+  <!-- Chip selector -->
+  <div class="chip-section">
+    <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold mb-2">Bet Amount</div>
+    <div class="chip-row" id="chip-row">
+      <button data-chip="10"   class="chip">₹10</button>
+      <button data-chip="50"   class="chip">₹50</button>
+      <button data-chip="100"  class="chip active">₹100</button>
+      <button data-chip="500"  class="chip">₹500</button>
+      <button data-chip="1000" class="chip">₹1K</button>
+      <button data-chip="custom" class="chip chip-custom" id="chip-custom-btn">Custom</button>
+    </div>
+    <div id="custom-amount-row" class="custom-amount-row hidden">
+      <input id="custom-amount" type="number" min="10" step="10" placeholder="Enter ₹ amount" class="custom-input" />
+    </div>
+  </div>
+
+  <!-- Place bet button -->
+  <button id="place-bet-btn" class="place-bet-btn" disabled>
+    <span id="place-bet-label">Select Colour / Number</span>
+  </button>
+
+  <!-- My bets this round -->
+  <div id="my-current-bet" class="my-bet-card hidden"></div>
+
+  <!-- Recent results strip -->
+  <div>
+    <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold mb-2">Recent Results</div>
+    <div id="recent-results" class="recent-strip"></div>
+  </div>
+</section>
+
+      <!-- ═══ VIEW: WALLET ═══ -->
+      <section data-view="wallet" class="view hidden pt-4 space-y-4">
+        <div class="wallet-hero">
+          <div class="text-[10px] uppercase tracking-widest text-white/50 font-semibold">Available Balance</div>
+          <div id="wallet-balance" class="text-4xl font-black mt-2 tabular-nums">₹0.00</div>
+          <div class="text-xs text-white/40 mt-3">Instant withdrawals · 24/7 processing</div>
         </div>
 
         <div class="grid grid-cols-2 gap-3">
-          <button onclick="showDeposit()" class="py-3 rounded-xl bg-green-600/20 border border-green-500/40 text-green-400 font-semibold">Deposit</button>
-          <button onclick="showWithdraw()" class="py-3 rounded-xl bg-red-600/20 border border-red-500/40 text-red-400 font-semibold">Withdraw</button>
+          <button data-action="show-deposit" class="action-card action-green">
+            <div class="text-2xl">⬇️</div>
+            <div class="font-bold text-sm mt-1">Deposit</div>
+            <div class="text-[10px] opacity-60">Add funds</div>
+          </button>
+          <button data-action="show-withdraw" class="action-card action-red">
+            <div class="text-2xl">⬆️</div>
+            <div class="font-bold text-sm mt-1">Withdraw</div>
+            <div class="text-[10px] opacity-60">Cash out</div>
+          </button>
         </div>
 
-        <div id="wallet-form" class="hidden bg-card rounded-2xl p-4 border border-white/5 space-y-3"></div>
+        <div id="wallet-form-area" class="hidden"></div>
 
-        <h3 class="font-semibold text-sm text-gray-400 mt-4">Recent Transactions</h3>
-        <div id="tx-list" class="space-y-2 text-sm"></div>
+        <div>
+          <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold mb-2">Recent Transactions</div>
+          <div id="tx-list" class="space-y-2"></div>
+        </div>
       </section>
 
-      <!-- History View -->
-      <section id="view-history" class="hidden space-y-4">
-        <h2 class="text-xl font-bold">My Bets</h2>
+      <!-- ═══ VIEW: HISTORY ═══ -->
+      <section data-view="history" class="view hidden pt-4 space-y-4">
+        <div class="segmented">
+          <button data-seg="bets" class="seg-btn active">My Bets</button>
+          <button data-seg="txs" class="seg-btn">Transactions</button>
+        </div>
         <div id="history-list" class="space-y-2"></div>
       </section>
 
-      <!-- Support View (users) -->
-      <section id="view-support" class="hidden space-y-4">
-        <h2 class="text-xl font-bold">Support</h2>
-        <p class="text-xs text-gray-400">Contact admin/support for deposit issues, refunds, or account help.</p>
-        <div id="support-list" class="space-y-2 text-sm"></div>
-        <div class="bg-card rounded-xl p-4 border border-white/5 space-y-2">
-          <div class="font-semibold text-sm">New ticket</div>
-          <input id="sup-subject" placeholder="Subject (e.g. Deposit not credited)" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm" />
-          <textarea id="sup-message" rows="3" placeholder="Describe the issue, UTR, amount, Telegram ID…" class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"></textarea>
-          <button onclick="createTicket()" class="w-full py-2 rounded-lg bg-accent font-semibold text-sm">Send to Support</button>
+      <!-- ═══ VIEW: SUPPORT ═══ -->
+      <section data-view="support" class="view hidden pt-4 space-y-4">
+        <h2 class="text-xl font-black">Support</h2>
+        <p class="text-xs text-white/50">Get help with deposits, withdrawals, or account issues.</p>
+
+        <div id="support-tickets-list" class="space-y-2"></div>
+
+        <div class="glass-card p-4 space-y-3">
+          <div class="font-semibold text-sm">Open a new ticket</div>
+          <input id="sup-subject" placeholder="Subject" class="form-input" />
+          <textarea id="sup-message" rows="3" placeholder="Describe your issue..." class="form-input resize-none"></textarea>
+          <button data-action="create-ticket" class="btn-primary w-full py-3 text-sm">Send to Support</button>
         </div>
-        <div id="support-thread" class="hidden space-y-2"></div>
+
+        <div id="support-thread" class="hidden"></div>
       </section>
 
-      <!-- Admin View -->
-      <section id="view-admin" class="hidden space-y-4">
-        <h2 class="text-xl font-bold">Admin / Support</h2>
-        <div id="admin-dashboard" class="grid grid-cols-2 gap-3 text-sm"></div>
-        <div class="flex gap-2">
-          <button onclick="downloadBackup()" class="flex-1 py-3 rounded-xl bg-accent font-semibold text-sm">Download Backup</button>
+      <!-- ═══ VIEW: PROFILE ═══ -->
+      <section data-view="profile" class="view hidden pt-4 space-y-4">
+        <div class="profile-hero">
+          <div id="profile-avatar" class="avatar-lg">?</div>
+          <div class="text-lg font-bold mt-3" id="profile-name">Player</div>
+          <div class="text-xs text-white/50" id="profile-username">@—</div>
+          <div class="mt-4 text-2xl font-black" id="profile-balance">₹0.00</div>
         </div>
-        <div class="bg-card rounded-xl p-4 border border-white/5">
-          <div class="text-sm font-semibold mb-2">Restore Backup</div>
-          <input type="file" id="backup-file" accept=".json" class="text-xs mb-2" />
-          <button onclick="restoreBackup()" class="w-full py-2 rounded-lg bg-white/10 text-sm">Restore Now</button>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Total Bets</div>
+            <div class="text-xl font-black mt-1" id="stat-bets">0</div>
+          </div>
+          <div class="stat-box">
+            <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Total Won</div>
+            <div class="text-xl font-black mt-1 text-green" id="stat-won">₹0</div>
+          </div>
         </div>
-        <div id="admin-pending" class="space-y-2 text-sm"></div>
+
+        <div class="glass-card p-4">
+          <div class="flex items-center gap-3 mb-3">
+            <div class="text-2xl">🎁</div>
+            <div>
+              <div class="font-bold text-sm">Refer & Earn</div>
+              <div class="text-[11px] text-white/50">Get bonus on every friend's first deposit</div>
+            </div>
+          </div>
+          <div id="refer-code-row" class="flex items-center gap-2">
+            <input id="refer-code" readonly class="form-input flex-1 font-mono text-xs" />
+            <button data-action="copy-refer" class="btn-primary px-4 py-2 text-xs">Copy</button>
+          </div>
+          <div id="refer-stats" class="text-[11px] text-white/50 mt-3"></div>
+        </div>
+
+        <div class="glass-card divide-y divide-white/5">
+          <div class="info-row"><span class="text-white/50 text-sm">Telegram ID</span><span class="font-mono text-sm" id="info-tgid">—</span></div>
+          <div class="info-row"><span class="text-white/50 text-sm">User ID</span><span class="font-mono text-sm" id="info-uid">—</span></div>
+          <div class="info-row"><span class="text-white/50 text-sm">Status</span><span class="text-sm font-semibold text-green" id="info-status">ACTIVE</span></div>
+        </div>
+
+        <button data-action="open-admin" id="admin-tab-btn" class="glass-card p-4 w-full text-left hidden items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="text-2xl">⚙️</div>
+            <div>
+              <div class="font-bold text-sm">Admin Panel</div>
+              <div class="text-[11px] text-white/50">Manage users, deposits, configs</div>
+            </div>
+          </div>
+          <div class="text-white/30 text-lg">›</div>
+        </button>
+
+        <button data-action="logout" class="btn-danger w-full py-3 text-sm">Log Out</button>
+
+        <p class="text-center text-[10px] text-white/25 leading-relaxed mt-4">
+          18+ only · Play responsibly<br />v1.0
+        </p>
+      </section>
+
+      <!-- ═══ VIEW: ADMIN ═══ -->
+      <section data-view="admin" class="view hidden pt-4 space-y-4">
+        <div class="flex items-center gap-3">
+          <button data-action="back-to-profile" class="back-btn">←</button>
+          <h2 class="text-xl font-black">Admin Panel</h2>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box"><div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Users</div><div class="text-xl font-black mt-1" id="adm-users">0</div></div>
+          <div class="stat-box"><div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Rounds</div><div class="text-xl font-black mt-1" id="adm-rounds">0</div></div>
+          <div class="stat-box"><div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Pending D</div><div class="text-xl font-black mt-1 text-gold" id="adm-pendd">0</div></div>
+          <div class="stat-box"><div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Pending W</div><div class="text-xl font-black mt-1 text-gold" id="adm-pendw">0</div></div>
+        </div>
+
+        <div class="glass-card p-4">
+          <div class="text-xs uppercase tracking-widest text-white/40 font-semibold">Today</div>
+          <div class="mt-3 space-y-2 text-sm">
+            <div class="flex justify-between"><span class="text-white/50">Staked</span><span class="font-mono font-bold" id="adm-staked">₹0</span></div>
+            <div class="flex justify-between"><span class="text-white/50">Paid</span><span class="font-mono font-bold" id="adm-paid">₹0</span></div>
+            <div class="flex justify-between"><span class="text-white/50">GGR</span><span class="font-mono font-bold text-green" id="adm-ggr">₹0</span></div>
+          </div>
+        </div>
+
+        <button data-action="download-backup" class="glass-card p-4 w-full text-left flex items-center justify-between">
+          <div><div class="font-bold text-sm">💾 Download Backup</div><div class="text-[11px] text-white/50">Save data before deploy</div></div>
+          <div class="text-white/30">↓</div>
+        </button>
+
+        <div class="glass-card p-4">
+          <div class="font-bold text-sm mb-2">♻️ Restore Backup</div>
+          <input type="file" id="backup-file" accept=".json" class="text-xs mb-2 file:mr-2 file:rounded file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-white" />
+          <button data-action="restore-backup" class="btn-danger w-full py-2.5 text-sm">Restore Now</button>
+        </div>
+
+        <div id="admin-pending-list" class="space-y-2"></div>
       </section>
     </main>
 
-    <!-- Bottom Nav -->
-    <nav id="bottom-nav" class="fixed bottom-0 left-0 right-0 max-w-lg mx-auto bg-card/90 backdrop-blur border-t border-white/5 flex justify-around py-2 hidden">
-      <button onclick="showView('game')" class="nav-btn flex flex-col items-center gap-0.5 px-3 py-1 text-xs text-gray-400" data-view="game">
-        <span class="text-lg">🎮</span> Play
-      </button>
-      <button onclick="showView('wallet')" class="nav-btn flex flex-col items-center gap-0.5 px-3 py-1 text-xs text-gray-400" data-view="wallet">
-        <span class="text-lg">💰</span> Wallet
-      </button>
-      <button onclick="showView('history')" class="nav-btn flex flex-col items-center gap-0.5 px-3 py-1 text-xs text-gray-400" data-view="history">
-        <span class="text-lg">📜</span> History
-      </button>
-      <button onclick="showView('support')" class="nav-btn flex flex-col items-center gap-0.5 px-3 py-1 text-xs text-gray-400" data-view="support">
-        <span class="text-lg">💬</span> Help
-      </button>
-      <button onclick="showView('admin')" id="nav-admin" class="nav-btn hidden flex flex-col items-center gap-0.5 px-3 py-1 text-xs text-gray-400" data-view="admin">
-        <span class="text-lg">⚙️</span> Admin
-      </button>
+    <!-- Bottom nav -->
+    <nav id="bottom-nav" class="bottom-nav hidden">
+      <button data-nav="game"    class="nav-tab active"><span class="nav-icon">🎮</span><span class="nav-label">Play</span></button>
+      <button data-nav="wallet"  class="nav-tab"><span class="nav-icon">💰</span><span class="nav-label">Wallet</span></button>
+      <button data-nav="history" class="nav-tab"><span class="nav-icon">📜</span><span class="nav-label">History</span></button>
+      <button data-nav="support" class="nav-tab"><span class="nav-icon">💬</span><span class="nav-label">Help</span></button>
+      <button data-nav="profile" class="nav-tab"><span class="nav-icon">👤</span><span class="nav-label">Profile</span></button>
     </nav>
-  </div>
 
-  <!-- Toast -->
-  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-white text-black text-sm font-medium shadow-lg opacity-0 transition pointer-events-none"></div>
+  </div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="/js/app.js"></script>
