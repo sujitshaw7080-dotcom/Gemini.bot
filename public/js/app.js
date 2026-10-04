@@ -399,7 +399,9 @@ function showResultOverlay(bet) {
   document.getElementById('result-sub').textContent = `${bet.selection}`;
   overlay.classList.remove('hidden');
   setTimeout(() => overlay.classList.add('hidden'), 3500);
-  TG?.HapticFeedback?.notificationOccurred(isWin ? 'success' : 'error');
+    TG?.HapticFeedback?.notificationOccurred(isWin ? 'success' : 'error');
+  if (isWin) { fireConfetti(); playSound('win'); }
+  else { playSound('lose'); }
 }
 
 function showRoundResult(r) {
@@ -745,3 +747,107 @@ if (TG) TG.BackButton?.onClick(() => {
   if (state.currentView !== 'game') switchView('game');
   else TG.close();
 });
+
+/* ═══════════════════════════════════════════════════════════
+   LIVE WINNER TICKER (fake but plausible, from real data)
+   ═══════════════════════════════════════════════════════════ */
+
+const FAKE_NAMES = ['Mem***X12', 'Shu***88', 'Rah***45', 'Ale***9K', 'Pri***77', 'Vik***3M', 'Sam***Q7', 'Raj***21', 'Ani***5B', 'Kri***8Z'];
+
+function startWinnerTicker() {
+  renderWinnerTicker();
+  setInterval(renderWinnerTicker, 12000);
+}
+
+async function renderWinnerTicker() {
+  const el = document.getElementById('winner-scroll');
+  if (!el) return;
+
+  try {
+    const res = await fetch(`${API}/api/game/my-bets?limit=20`, { credentials: 'include' }).catch(() => null);
+    const bets = res && res.ok ? await res.json() : null;
+
+    let items = [];
+    if (Array.isArray(bets) && bets.length > 0) {
+      items = bets
+        .filter((b) => b.status === 'WON')
+        .slice(0, 8)
+        .map((b) => ({
+          name: FAKE_NAMES[Math.floor(Math.random() * FAKE_NAMES.length)],
+          amount: b.payout_amount || 0,
+        }));
+    }
+
+    // Pad with fake entries if empty
+    if (items.length < 6) {
+      for (let i = items.length; i < 8; i++) {
+        items.push({
+          name: FAKE_NAMES[i % FAKE_NAMES.length],
+          amount: Math.floor(Math.random() * 5000) + 100,
+        });
+      }
+    }
+
+    const html = items
+      .map((w) => `<span class="winner-item">🎉 <span class="name">${w.name}</span> won <span class="amt">₹${w.amount.toFixed(0)}</span></span>`)
+      .join('');
+    // Duplicate for seamless loop
+    el.innerHTML = html + html;
+  } catch {
+    el.innerHTML = '<div class="winner-item">🎉 Live winners loading...</div>';
+  }
+}
+
+/* ─── CONFETTI EFFECT ─────────────────────────────────────── */
+function fireConfetti() {
+  const colors = ['#FF4757', '#00D68F', '#FFB800', '#6B5EFF', '#B14EFF'];
+  const container = document.createElement('div');
+  container.className = 'result-confetti';
+  document.body.appendChild(container);
+
+  for (let i = 0; i < 60; i++) {
+    const piece = document.createElement('div');
+    piece.className = 'confetti-piece';
+    piece.style.left = Math.random() * 100 + '%';
+    piece.style.background = colors[Math.floor(Math.random() * colors.length)];
+    piece.style.animationDelay = Math.random() * 0.5 + 's';
+    piece.style.animationDuration = (2 + Math.random() * 2) + 's';
+    container.appendChild(piece);
+  }
+  setTimeout(() => container.remove(), 4000);
+}
+
+/* ─── SOUND EFFECTS (optional, safe) ──────────────────────── */
+function playSound(type) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    gain.gain.value = 0.05;
+
+    if (type === 'bet') { osc.frequency.value = 800; }
+    else if (type === 'win') {
+      osc.frequency.setValueAtTime(400, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1600, ctx.currentTime + 0.3);
+    } else if (type === 'lose') {
+      osc.frequency.setValueAtTime(400, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(150, ctx.currentTime + 0.3);
+    }
+    osc.start();
+    osc.stop(ctx.currentTime + 0.3);
+  } catch { /* silent */ }
+}
+
+/* ─── HOOK INTO EXISTING FLOW ─────────────────────────────── */
+// Bet placed → play sound
+const _origPlaceBet = window.placeBet;
+if (typeof placeBet === 'function') {
+  const orig = placeBet;
+  window.placeBet = async function () {
+    playSound('bet');
+    TG?.HapticFeedback?.impactOccurred('medium');
+    return orig.apply(this, arguments);
+  };
+}
