@@ -166,38 +166,45 @@
         </p>
       </section>
       
-<!-- ═══ VIEW: GAME ═══ -->
-<section data-view="game" class="view hidden pt-4 space-y-4">
+<!-- ═══ VIEW: GAME (NEW - HIGH ENERGY) ═══ -->
+<section data-view="game" class="view hidden pt-3 space-y-3">
 
-  <!-- Round card -->
-  <div class="round-card">
+  <!-- LIVE WINNERS TICKER -->
+  <div class="winner-ticker">
+    <div class="winner-scroll" id="winner-scroll">
+      <div class="winner-item">🔥 Loading live winners...</div>
+    </div>
+  </div>
+
+  <!-- ROUND CARD -->
+  <div class="round-card-new">
     <div class="flex items-center justify-between mb-3">
       <div>
-        <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Round</div>
-        <div id="period-id" class="font-mono font-bold text-[15px] mt-0.5">—</div>
+        <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold">ROUND</div>
+        <div id="period-id" class="font-mono font-black text-[17px] mt-0.5 text-white">—</div>
       </div>
       <div id="status-badge" class="status-badge open">OPEN</div>
     </div>
 
-    <div class="flex items-center justify-between gap-3">
-      <div class="flex-1 space-y-1.5">
-        <div class="flex items-center gap-2 text-xs">
-          <span class="text-white/40">Pool</span>
-          <span id="pool-total" class="font-bold tabular-nums text-white">₹0</span>
-        </div>
-        <div class="flex items-center gap-2 text-xs">
-          <span class="text-white/40">Players</span>
-          <span id="players-count" class="font-bold tabular-nums text-white">0</span>
-        </div>
-        <div class="flex items-center gap-2 text-xs">
-          <span class="text-white/40">Result</span>
-          <span id="result-inline" class="font-bold text-white/60">Awaiting</span>
-        </div>
+    <!-- MASSIVE POOL COUNTER -->
+    <div class="pool-hero">
+      <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold">TOTAL POOL</div>
+      <div id="pool-total" class="pool-value">₹0</div>
+      <div class="text-[11px] text-white/40 mt-1">
+        <span id="players-count">0</span> players · LIVE
+      </div>
+    </div>
+
+    <!-- COUNTDOWN + RESULT -->
+    <div class="flex items-center justify-between mt-4">
+      <div class="flex-1">
+        <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold">LAST RESULT</div>
+        <div id="result-inline" class="font-black text-lg mt-0.5 text-white/60">Awaiting</div>
       </div>
       <div class="countdown-ring">
         <svg viewBox="0 0 90 90" class="ring-svg">
-          <circle cx="45" cy="45" r="38" stroke="rgba(255,255,255,0.06)" stroke-width="6" fill="none" />
-          <circle id="ring-progress" cx="45" cy="45" r="38" stroke="url(#ring-grad)" stroke-width="6" fill="none"
+          <circle cx="45" cy="45" r="38" stroke="rgba(255,255,255,0.06)" stroke-width="7" fill="none" />
+          <circle id="ring-progress" cx="45" cy="45" r="38" stroke="url(#ring-grad)" stroke-width="7" fill="none"
             stroke-linecap="round" stroke-dasharray="238.76" stroke-dashoffset="0" />
           <defs>
             <linearGradient id="ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -207,14 +214,14 @@
           </defs>
         </svg>
         <div class="ring-text">
-          <div id="countdown-text" class="text-2xl font-black tabular-nums leading-none">60</div>
-          <div class="text-[9px] uppercase tracking-widest text-white/40 mt-0.5">Sec</div>
+          <div id="countdown-text" class="text-3xl font-black tabular-nums leading-none">60</div>
+          <div class="text-[9px] uppercase tracking-widest text-white/40 mt-0.5 font-bold">SEC</div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Mode tabs -->
+  <!-- MODE TABS -->
   <div class="mode-tabs">
     <button data-mode="COLOR" class="mode-tab active">
       <span>🎨</span> Colour
@@ -224,44 +231,44 @@
     </button>
   </div>
 
-  <!-- Colour panel -->
+  <!-- COLOUR PANEL -->
   <div data-panel="COLOR" class="space-y-3">
     <div class="grid grid-cols-2 gap-3">
-      <button data-selection="RED" class="bet-btn bet-red">
+      <button data-selection="RED" class="bet-btn-new bet-red-new">
         <div class="bet-btn-head">
-          <span class="bet-label">RED</span>
-          <span class="bet-rate">1.96x</span>
+          <span class="bet-label-new">RED</span>
+          <span class="bet-rate-new">1.96x</span>
         </div>
-        <div class="bet-bar"><div class="bet-bar-fill" data-fill="RED"></div></div>
-        <div class="bet-stats">
+        <div class="bet-bar-new"><div class="bet-bar-fill-new" data-fill="RED"></div></div>
+        <div class="bet-stats-new">
           <span data-pct="RED">0%</span>
           <span data-total="RED">₹0</span>
         </div>
-        <div class="bet-mine hidden" data-mine="RED">✓ YOUR BET</div>
+        <div class="bet-mine-new hidden" data-mine="RED">✓ YOUR BET</div>
       </button>
-      <button data-selection="GREEN" class="bet-btn bet-green">
+      <button data-selection="GREEN" class="bet-btn-new bet-green-new">
         <div class="bet-btn-head">
-          <span class="bet-label">GREEN</span>
-          <span class="bet-rate">1.96x</span>
+          <span class="bet-label-new">GREEN</span>
+          <span class="bet-rate-new">1.96x</span>
         </div>
-        <div class="bet-bar"><div class="bet-bar-fill" data-fill="GREEN"></div></div>
-        <div class="bet-stats">
+        <div class="bet-bar-new"><div class="bet-bar-fill-new" data-fill="GREEN"></div></div>
+        <div class="bet-stats-new">
           <span data-pct="GREEN">0%</span>
           <span data-total="GREEN">₹0</span>
         </div>
-        <div class="bet-mine hidden" data-mine="GREEN">✓ YOUR BET</div>
+        <div class="bet-mine-new hidden" data-mine="GREEN">✓ YOUR BET</div>
       </button>
     </div>
   </div>
 
-  <!-- Number panel -->
+  <!-- NUMBER PANEL — big balls -->
   <div data-panel="NUMBER" class="hidden">
-    <div class="number-grid" id="number-grid"></div>
+    <div class="number-balls" id="number-grid"></div>
   </div>
 
-  <!-- Chip selector -->
+  <!-- BET AMOUNT -->
   <div class="chip-section">
-    <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold mb-2">Bet Amount</div>
+    <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold mb-2">BET AMOUNT</div>
     <div class="chip-row" id="chip-row">
       <button data-chip="10"   class="chip">₹10</button>
       <button data-chip="50"   class="chip">₹50</button>
@@ -275,17 +282,17 @@
     </div>
   </div>
 
-  <!-- Place bet button -->
-  <button id="place-bet-btn" class="place-bet-btn" disabled>
+  <!-- PLACE BET -->
+  <button id="place-bet-btn" class="place-bet-btn pulse-glow" disabled>
     <span id="place-bet-label">Select Colour / Number</span>
   </button>
 
-  <!-- My bets this round -->
+  <!-- MY BET -->
   <div id="my-current-bet" class="my-bet-card hidden"></div>
 
-  <!-- Recent results strip -->
+  <!-- RECENT RESULTS STRIP -->
   <div>
-    <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold mb-2">Recent Results</div>
+    <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold mb-2">LAST 10 ROUNDS</div>
     <div id="recent-results" class="recent-strip"></div>
   </div>
 </section>
