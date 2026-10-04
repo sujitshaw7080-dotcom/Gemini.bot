@@ -301,17 +301,29 @@ function buildNumberGrid() {
   if (!grid) return;
   let nums = [0,1,2,3,4,5,6];
   try {
-    if (state.config?.number_set) nums = typeof state.config.number_set === 'string' ? JSON.parse(state.config.number_set) : state.config.number_set;
+    if (state.config?.number_set) {
+      nums = typeof state.config.number_set === 'string'
+        ? JSON.parse(state.config.number_set)
+        : state.config.number_set;
+    }
   } catch {}
-  grid.innerHTML = nums.map((n) => `
-    <button class="number-btn" data-selection="${n}">
-      <div class="num-label">${n}</div>
-      <div class="num-rate">6.45x</div>
-      <div class="num-bar"><div class="num-bar-fill" data-numfill="${n}"></div></div>
-      <div class="num-pct" data-numpct="${n}">0%</div>
-    </button>
-  `).join('');
-  grid.querySelectorAll('.number-btn').forEach((b) => b.addEventListener('click', () => selectBet(b.dataset.selection, b)));
+
+  grid.className = 'number-balls'; // ensure class
+
+  grid.innerHTML = nums.map((n) => {
+    const palette = ['c-red', 'c-green', 'c-violet', 'c-gold'];
+    const colorClass = palette[n % palette.length];
+    return `
+      <button class="number-ball ${colorClass}" data-selection="${n}">
+        <span>${n}</span>
+        <span class="ball-pct" data-numpct="${n}">0%</span>
+      </button>
+    `;
+  }).join('');
+
+  grid.querySelectorAll('.number-ball').forEach((b) =>
+    b.addEventListener('click', () => selectBet(b.dataset.selection, b))
+  );
 }
 
 function selectBet(selection, el) {
