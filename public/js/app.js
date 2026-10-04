@@ -864,3 +864,47 @@ if (typeof placeBet === 'function') {
     return orig.apply(this, arguments);
   };
 }
+async function loadAdminPending() {
+  try {
+    const initData = TG?.initData || '';
+    const headers = initData ? { 'x-telegram-init-data': initData } : {};
+
+    const [dRes, wRes] = await Promise.all([
+      fetch(`${API}/api/admin/deposits?status=PENDING`, { credentials: 'include', headers }),
+      fetch(`${API}/api/admin/withdrawals?status=PENDING`, { credentials: 'include', headers }),
+    ]);
+
+    const deposits = dRes.ok ? await dRes.json() : [];
+    const withdrawals = wRes.ok ? await wRes.json() : [];
+
+    const dList = document.getElementById('admin-deposits-list');
+    if (dList) {
+      dList.innerHTML = Array.isArray(deposits) && deposits.length
+        ? deposits.map((d) => `
+          <div class="flex items-center justify-between p-2 rounded-lg bg-orange-50 border border-orange-100">
+            <div>
+              <div class="font-bold">₹${(d.amount || 0).toFixed(2)}</div>
+              <div class="text-[10px] text-gray-500">@${d.username || d.telegram_id} · UTR ${d.utr || '—'}</div>
+            </div>
+            <div class="text-[10px] font-bold text-orange-600">PENDING</div>
+          </div>
+        `).join('')
+        : '<div class="text-gray-400 text-center py-2">No pending deposits</div>';
+    }
+
+    const wList = document.getElementById('admin-withdrawals-list');
+    if (wList) {
+      wList.innerHTML = Array.isArray(withdrawals) && withdrawals.length
+        ? withdrawals.map((w) => `
+          <div class="flex items-center justify-between p-2 rounded-lg bg-orange-50 border border-orange-100">
+            <div>
+              <div class="font-bold">₹${(w.amount || 0).toFixed(2)}</div>
+              <div class="text-[10px] text-gray-500">@${w.username || w.telegram_id} · ${w.address || '—'}</div>
+            </div>
+            <div class="text-[10px] font-bold text-orange-600">PENDING</div>
+          </div>
+        `).join('')
+        : '<div class="text-gray-400 text-center py-2">No pending withdrawals</div>';
+    }
+  } catch (e) { /* silent */ }
+}
