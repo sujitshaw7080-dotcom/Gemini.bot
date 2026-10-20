@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const db = require('../utils/database');
+const database = require('../utils/database');
 const { validateInitData, validateLoginWidget } = require('../utils/telegramAuth');
 const { signToken, requireAuth } = require('../middleware/Auth2');
 const { generateId, nowISO } = require('../utils/helpers');
