@@ -1,23 +1,34 @@
-const Database = require('better-sqlite3');
+/**
+ * utils/db.js — Database layer
+ *
+ * Mode A (default): local better-sqlite3 → data/app.db
+ * Mode B (Turso): set env TURSO_DATABASE_URL + TURSO_AUTH_TOKEN
+ *
+ * Turso uses @libsql/client (ASYNC).
+ * Local better-sqlite3 stays SYNC for zero-change engines.
+ *
+ * Usage:
+ *   const db = require('./db');
+ *   // Local (sync):  db.prepare(...).get(...)
+ *   // Turso:         await db.async.get(sql, args)  OR use db.isTurso
+ *
+ * When TURSO_* is set, this module exports an async-friendly API and
+ * also throws a clear error if sync .prepare() is used — forcing safe migration.
+ */
+
 const path = require('path');
 const fs = require('fs');
 
-const DATA_DIR = path.join(__dirname, '../../data');
-const DB_PATH = path.join(DATA_DIR, 'app.db');
+const TURSO_URL = process.env.TURSO_DATABASE_URL || process.env.LIBSQL_URL || '';
+const TURSO_TOKEN = process.env.TURSO_AUTH_TOKEN || process.env.LIBSQL_AUTH_TOKEN || '';
+const USE_TURSO = Boolean(TURSO_URL && TURSO_TOKEN);
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
+let db;
 
-const db = new Database(DB_PATH);
-
-// Performance & safety
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
-db.pragma('busy_timeout = 5000');
-
-function initSchema() {
-  db.exec(`
+/* ═══════════════════════════════════════════════════════════
+   SCHEMA (shared)
+   ═══════════════════════════════════════════════════════════ */
+const SCHEMA_SQL = `
     CREATE TABLE IF NOT EXISTS users (
       id            TEXT PRIMARY KEY,
       telegram_id   TEXT UNIQUE NOT NULL,
@@ -45,11 +56,15 @@ function initSchema() {
       settles_at       TEXT NOT NULL,
       total_red        REAL NOT NULL DEFAULT 0,
       total_green      REAL NOT NULL DEFAULT 0,
+      total_violet     REAL NOT NULL DEFAULT 0,
+      total_big        REAL NOT NULL DEFAULT 0,
+      total_small      REAL NOT NULL DEFAULT 0,
       total_per_number TEXT,
       winning_colour   TEXT,
       winning_number   TEXT,
       seed_hash        TEXT NOT NULL,
       seed_reveal      TEXT,
+      duration_sec     INTEGER NOT NULL DEFAULT 60,
       created_at       TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -65,9 +80,7 @@ function initSchema() {
       status           TEXT NOT NULL DEFAULT 'PENDING',
       payout_amount    REAL,
       created_at       TEXT NOT NULL DEFAULT (datetime('now')),
-      settled_at       TEXT,
-      FOREIGN KEY (round_id) REFERENCES rounds(id),
-      FOREIGN KEY (user_id) REFERENCES users(id)
+      settled_at       TEXT
     );
 
     CREATE TABLE IF NOT EXISTS transactions (
@@ -75,136 +88,74 @@ function initSchema() {
       user_id          TEXT NOT NULL,
       type             TEXT NOT NULL,
       amount           REAL NOT NULL,
-      balance_after    REAL NOT NULL,
-      ref_id           TEXT,
-      idempotency_key  TEXT UNIQUE NOT NULL,
+      balance_after    REAL,
+      reference_id     TEXT,
+      idempotency_key  TEXT,
       meta             TEXT,
-      created_at       TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (user_id) REFERENCES users(id)
+      created_at       TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS game_config (
+      id                 TEXT PRIMARY KEY,
+      round_duration_sec INTEGER DEFAULT 60,
+      colour_payout      REAL DEFAULT 1.96,
+      violet_payout      REAL DEFAULT 4.5,
+      number_payout      REAL DEFAULT 6.45,
+      bigsmall_payout    REAL DEFAULT 1.95,
+      number_set         TEXT,
+      min_bet            REAL DEFAULT 1,
+      max_bet            REAL DEFAULT 100000,
+      min_deposit        REAL DEFAULT 100,
+      max_deposit        REAL DEFAULT 100000,
+      max_withdraw       REAL DEFAULT 50000,
+      currency           TEXT DEFAULT 'INR',
+      currency_symbol    TEXT DEFAULT '₹',
+      deposit_notice     TEXT DEFAULT '',
+      withdraw_notice    TEXT DEFAULT '',
+      site_name          TEXT DEFAULT 'Colour Predict',
+      maintenance_mode   INTEGER DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_methods (
+      id            TEXT PRIMARY KEY,
+      type          TEXT NOT NULL,
+      name          TEXT NOT NULL,
+      account_name  TEXT,
+      account_id    TEXT,
+      network       TEXT,
+      instructions  TEXT,
+      is_active     INTEGER DEFAULT 1,
+      sort_order    INTEGER DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS deposit_requests (
       id          TEXT PRIMARY KEY,
       user_id     TEXT NOT NULL,
       amount      REAL NOT NULL,
-      method      TEXT NOT NULL,
+      method_id   TEXT,
       utr         TEXT,
-      proof_url   TEXT,
-      status      TEXT NOT NULL DEFAULT 'PENDING',
-      reviewed_by TEXT,
-      note        TEXT,
+      status      TEXT DEFAULT 'PENDING',
       created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (user_id) REFERENCES users(id)
+      reviewed_at TEXT
     );
 
     CREATE TABLE IF NOT EXISTS withdraw_requests (
       id          TEXT PRIMARY KEY,
       user_id     TEXT NOT NULL,
       amount      REAL NOT NULL,
-      method      TEXT NOT NULL,
-      address     TEXT NOT NULL,
-      status      TEXT NOT NULL DEFAULT 'PENDING',
-      reviewed_by TEXT,
-      note        TEXT,
+      details     TEXT,
+      status      TEXT DEFAULT 'PENDING',
       created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (user_id) REFERENCES users(id)
-    );
-
-    CREATE TABLE IF NOT EXISTS audit_logs (
-      id          TEXT PRIMARY KEY,
-      actor_id    TEXT,
-      actor_type  TEXT NOT NULL,
-      action      TEXT NOT NULL,
-      target_type TEXT,
-      target_id   TEXT,
-      before_data TEXT,
-      after_data  TEXT,
-      ip          TEXT,
-      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS game_config (
-      id                 TEXT PRIMARY KEY DEFAULT 'default',
-      colour_payout      REAL NOT NULL DEFAULT 1.96,
-      number_payout      REAL NOT NULL DEFAULT 6.45,
-      number_set         TEXT NOT NULL DEFAULT '["0","1","2","3","4","5","6"]',
-      round_duration_sec INTEGER NOT NULL DEFAULT 60,
-      betting_window_sec INTEGER NOT NULL DEFAULT 45,
-      min_bet            REAL NOT NULL DEFAULT 10,
-      max_bet            REAL NOT NULL DEFAULT 10000,
-      min_deposit        REAL NOT NULL DEFAULT 100,
-      max_deposit        REAL NOT NULL DEFAULT 100000,
-      min_withdraw       REAL NOT NULL DEFAULT 100,
-      max_withdraw       REAL NOT NULL DEFAULT 50000,
-      currency           TEXT NOT NULL DEFAULT 'INR',
-      currency_symbol    TEXT NOT NULL DEFAULT '₹',
-      deposit_notice     TEXT DEFAULT 'Pay to the details below, then submit UTR + screenshot. Admin will credit after verification.',
-      withdraw_notice    TEXT DEFAULT 'Withdrawals are processed manually. Keep your UPI/USDT address correct.',
-      site_name          TEXT NOT NULL DEFAULT 'Colour Predict',
-      maintenance_mode   INTEGER NOT NULL DEFAULT 0,
-      tie_break_mode     TEXT NOT NULL DEFAULT 'SEED',
-      updated_at         TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS payment_methods (
-      id           TEXT PRIMARY KEY,
-      type         TEXT NOT NULL,
-      name         TEXT NOT NULL,
-      account_name TEXT,
-      account_id   TEXT NOT NULL,
-      network      TEXT,
-      qr_url       TEXT,
-      instructions TEXT,
-      min_amount   REAL DEFAULT 0,
-      max_amount   REAL DEFAULT 0,
-      is_active    INTEGER NOT NULL DEFAULT 1,
-      sort_order   INTEGER NOT NULL DEFAULT 0,
-      created_at   TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS staff (
-      id           TEXT PRIMARY KEY,
-      telegram_id  TEXT UNIQUE NOT NULL,
-      name         TEXT,
-      role         TEXT NOT NULL DEFAULT 'SUPPORT',
-      permissions  TEXT DEFAULT '["deposits","withdrawals","tickets","credit"]',
-      is_active    INTEGER NOT NULL DEFAULT 1,
-      created_at   TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+      reviewed_at TEXT
     );
 
     CREATE TABLE IF NOT EXISTS support_tickets (
-      id           TEXT PRIMARY KEY,
-      user_id      TEXT NOT NULL,
-      subject      TEXT NOT NULL,
-      status       TEXT NOT NULL DEFAULT 'OPEN',
-      priority     TEXT NOT NULL DEFAULT 'NORMAL',
-      assigned_to  TEXT,
-      created_at   TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at   TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (user_id) REFERENCES users(id)
-    );
-
-    CREATE TABLE IF NOT EXISTS support_messages (
-      id           TEXT PRIMARY KEY,
-      ticket_id    TEXT NOT NULL,
-      sender_type  TEXT NOT NULL,
-      sender_id    TEXT,
-      message      TEXT NOT NULL,
-      created_at   TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (ticket_id) REFERENCES support_tickets(id)
-    );
-
-    CREATE TABLE IF NOT EXISTS sessions (
-      id         TEXT PRIMARY KEY,
-      user_id    TEXT NOT NULL,
-      token      TEXT UNIQUE NOT NULL,
-      ip         TEXT,
-      user_agent TEXT,
-      expires_at TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (user_id) REFERENCES users(id)
+      id          TEXT PRIMARY KEY,
+      user_id     TEXT NOT NULL,
+      subject     TEXT,
+      message     TEXT,
+      status      TEXT DEFAULT 'OPEN',
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE INDEX IF NOT EXISTS idx_bets_round_user ON bets(round_id, user_id);
@@ -213,59 +164,196 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_tx_user_created ON transactions(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_rounds_status ON rounds(status);
     CREATE INDEX IF NOT EXISTS idx_rounds_period ON rounds(period_id);
+    CREATE INDEX IF NOT EXISTS idx_rounds_type_dur ON rounds(game_type, duration_sec, status);
     CREATE INDEX IF NOT EXISTS idx_users_telegram ON users(telegram_id);
-    CREATE INDEX IF NOT EXISTS idx_payment_active ON payment_methods(is_active, sort_order);
-  `);
+`;
 
-  // Ensure default config exists
-  const cfg = db.prepare('SELECT id FROM game_config WHERE id = ?').get('default');
-  if (!cfg) {
-    db.prepare(`INSERT INTO game_config (id) VALUES ('default')`).run();
-  }
+function splitStatements(sql) {
+  return sql
+    .split(';')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
 
-  // Migrate extra columns on older DBs
-  const cols = db.prepare('PRAGMA table_info(game_config)').all().map(c => c.name);
-  const extra = {
-    min_deposit: 'REAL NOT NULL DEFAULT 100',
-    max_deposit: 'REAL NOT NULL DEFAULT 100000',
-    max_withdraw: 'REAL NOT NULL DEFAULT 50000',
-    currency: "TEXT NOT NULL DEFAULT 'INR'",
-    currency_symbol: "TEXT NOT NULL DEFAULT '₹'",
-    deposit_notice: "TEXT DEFAULT ''",
-    withdraw_notice: "TEXT DEFAULT ''",
-    site_name: "TEXT NOT NULL DEFAULT 'Colour Predict'",
-    maintenance_mode: 'INTEGER NOT NULL DEFAULT 0'
-  };
-  for (const [name, def] of Object.entries(extra)) {
-    if (!cols.includes(name)) {
-      try { db.exec(`ALTER TABLE game_config ADD COLUMN ${name} ${def}`); } catch (_) {}
+/* ═══════════════════════════════════════════════════════════
+   TURSO (async libSQL)
+   ═══════════════════════════════════════════════════════════ */
+async function initTurso() {
+  const { createClient } = require('@libsql/client');
+  const client = createClient({
+    url: TURSO_URL,
+    authToken: TURSO_TOKEN,
+  });
+
+  // Run schema
+  for (const stmt of splitStatements(SCHEMA_SQL)) {
+    try {
+      await client.execute(stmt);
+    } catch (e) {
+      // ignore "already exists" style errors
+      if (!/already exists|duplicate/i.test(String(e.message))) {
+        console.warn('[db/turso] schema stmt:', e.message);
+      }
     }
   }
 
-  // Seed default payment methods if empty
-  const pmCount = db.prepare('SELECT COUNT(*) as c FROM payment_methods').get().c;
-  if (pmCount === 0) {
-    const { randomUUID } = require('crypto');
-    const ins = db.prepare(`
-      INSERT INTO payment_methods
-      (id, type, name, account_name, account_id, network, instructions, is_active, sort_order)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
-    `);
-    ins.run(
-      randomUUID(), 'UPI', 'UPI', 'Admin', 'yourname@upi', null,
-      'Pay via any UPI app. Enter the UTR/Ref number after payment.', 1
-    );
-    ins.run(
-      randomUUID(), 'USDT', 'USDT TRC20', null, 'YOUR_TRC20_WALLET_ADDRESS', 'TRC20',
-      'Send only USDT on TRON (TRC20). Wrong network = lost funds.', 2
-    );
-    ins.run(
-      randomUUID(), 'BANK', 'Bank Transfer', 'Account Holder Name', 'XXXXXX1234', null,
-      'Use IMPS/NEFT. Put your Telegram username in the transfer note.', 3
-    );
+  // default config row
+  try {
+    const cfg = await client.execute({
+      sql: 'SELECT id FROM game_config WHERE id = ?',
+      args: ['default'],
+    });
+    if (!cfg.rows || cfg.rows.length === 0) {
+      await client.execute({
+        sql: `INSERT INTO game_config (id, number_set) VALUES (?, ?)`,
+        args: ['default', JSON.stringify(['0','1','2','3','4','5','6','7','8','9'])],
+      });
+    }
+  } catch (e) {
+    console.warn('[db/turso] config seed:', e.message);
   }
+
+  const api = {
+    isTurso: true,
+    client,
+
+    /** await db.async.get(sql, [args]) → row | undefined */
+    async: {
+      get: async (sql, args = []) => {
+        const rs = await client.execute({ sql, args });
+        return rs.rows[0];
+      },
+      all: async (sql, args = []) => {
+        const rs = await client.execute({ sql, args });
+        return rs.rows;
+      },
+      run: async (sql, args = []) => {
+        const rs = await client.execute({ sql, args });
+        return { rowsAffected: rs.rowsAffected, lastInsertRowid: rs.lastInsertRowid };
+      },
+      exec: async (sql) => {
+        for (const stmt of splitStatements(sql)) {
+          await client.execute(stmt);
+        }
+      },
+      batch: async (stmts) => {
+        // stmts: [{ sql, args }]
+        return client.batch(
+          stmts.map((s) => ({ sql: s.sql, args: s.args || [] })),
+          'write'
+        );
+      },
+    },
+
+    // Guard: old sync API must not be used silently with Turso
+    prepare() {
+      throw new Error(
+        '[db] TURSO mode is active: sync db.prepare() is not supported. ' +
+          'Use await db.async.get/run/all or migrate this call site to async.'
+      );
+    },
+    exec() {
+      throw new Error('[db] TURSO mode: use await db.async.exec(sql)');
+    },
+    pragma() {
+      return undefined;
+    },
+    transaction() {
+      throw new Error('[db] TURSO mode: use db.async.batch([...]) instead of db.transaction()');
+    },
+  };
+
+  console.log('[db] Connected to TURSO', TURSO_URL.replace(/\/\/.*@/, '//***@').slice(0, 60));
+  return api;
 }
 
-initSchema();
+/* ═══════════════════════════════════════════════════════════
+   LOCAL better-sqlite3 (sync) — current production path
+   ═══════════════════════════════════════════════════════════ */
+function initLocal() {
+  const Database = require('better-sqlite3');
+  const DATA_DIR = path.join(__dirname, '../../data');
+  const DB_PATH = path.join(DATA_DIR, 'app.db');
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
-module.exports = db;
+  const local = new Database(DB_PATH);
+  local.pragma('journal_mode = WAL');
+  local.pragma('foreign_keys = ON');
+  local.pragma('busy_timeout = 5000');
+
+  local.exec(SCHEMA_SQL);
+
+  // migrations / seeds (same spirit as original)
+  try {
+    const cfg = local.prepare('SELECT id FROM game_config WHERE id = ?').get('default');
+    if (!cfg) {
+      local
+        .prepare(
+          `INSERT INTO game_config (id, number_set) VALUES (?, ?)`
+        )
+        .run('default', JSON.stringify(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']));
+    }
+  } catch (e) {
+    console.warn('[db/local] config seed', e.message);
+  }
+
+  // expose async aliases so new code can be written once
+  local.isTurso = false;
+  local.async = {
+    get: async (sql, args = []) => local.prepare(sql).get(...args),
+    all: async (sql, args = []) => local.prepare(sql).all(...args),
+    run: async (sql, args = []) => {
+      const info = local.prepare(sql).run(...args);
+      return { rowsAffected: info.changes, lastInsertRowid: info.lastInsertRowid };
+    },
+    exec: async (sql) => local.exec(sql),
+    batch: async (stmts) => {
+      const tx = local.transaction((items) => {
+        for (const s of items) local.prepare(s.sql).run(...(s.args || []));
+      });
+      tx(stmts);
+    },
+  };
+
+  console.log('[db] Connected to LOCAL SQLite', DB_PATH);
+  return local;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   EXPORT — note: Turso init is async; we bootstrap carefully
+   ═══════════════════════════════════════════════════════════ */
+
+if (USE_TURSO) {
+  // Lazy async singleton
+  let ready = null;
+  const holder = {
+    isTurso: true,
+    _ensure: function () {
+      if (!ready) ready = initTurso();
+      return ready;
+    },
+    async: {
+      get: async (sql, args) => (await holder._ensure()).async.get(sql, args),
+      all: async (sql, args) => (await holder._ensure()).async.all(sql, args),
+      run: async (sql, args) => (await holder._ensure()).async.run(sql, args),
+      exec: async (sql) => (await holder._ensure()).async.exec(sql),
+      batch: async (stmts) => (await holder._ensure()).async.batch(stmts),
+    },
+    prepare() {
+      throw new Error(
+        '[db] TURSO_DATABASE_URL is set. Sync prepare() disabled. Use await db.async.*'
+      );
+    },
+    exec() {
+      throw new Error('[db] TURSO mode: use await db.async.exec(sql)');
+    },
+    transaction() {
+      throw new Error('[db] TURSO mode: use await db.async.batch([...])');
+    },
+  };
+  // Kick off connection early
+  holder._ensure().catch((e) => console.error('[db] Turso init failed', e));
+  module.exports = holder;
+} else {
+  module.exports = initLocal();
+}
