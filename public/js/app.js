@@ -316,9 +316,9 @@ function updateCountdown() {
 function setBetButtonsDisabled(disabled) {
   document.querySelectorAll('.bet-btn, .bet-btn-new, .number-btn, .number-ball, .bs-btn').forEach((b) => b.disabled = disabled);
   const btn = document.getElementById('place-bet-btn');
-  if (btn) btn.disabled = disabled || !state.selected;
+  if (btn) btn.disabled = disabled || state.selected == null || state.selected === "";
   const label = document.getElementById('place-bet-label');
-  if (label && !state.selected) label.textContent = disabled ? 'Round Locked' : 'Select Colour / Number';
+  if (label && (state.selected == null || state.selected === '')) label.textContent = disabled ? 'Round Locked' : 'Select Colour / Number';
 }
 
 function buildNumberGrid() {
@@ -367,44 +367,73 @@ function selectBet(selection, el) {
 
 /* ─── BET PLACEMENT ────────────────────────────────────────── */
 async function placeBet() {
-  if (!state.selected || !state.round) return;
+  // selected can be number 0 — never use bare !state.selected
+  if (state.selected == null || state.selected === '') {
+    console.log('[colour] placeBet blocked: no selection');
+    return toast('Select Colour / Number first', 'error');
+  }
+  if (!state.round || !state.round.id) {
+    console.log('[colour] placeBet blocked: no open round', state.round);
+    return toast('No open round — wait for timer', 'error');
+  }
+  if (String(state.round.status || '').toUpperCase() !== 'OPEN') {
+    console.log('[colour] placeBet blocked: status', state.round.status);
+    return toast('Round locked', 'error');
+  }
+
   const amount = state.customAmount ?? state.chipAmount;
-  if (amount < 100) return toast('Min bet ₹1', 'error');
+  if (!amount || amount < 100) return toast('Min bet ₹1', 'error');
 
   const btn = document.getElementById('place-bet-btn');
-  const label = document.getElementById('place-bet-label');
-  btn.disabled = true;
-  label.textContent = 'Placing...';
+  const label = document.getElementById('place-bet-label'); // optional — may be absent
+  const prevBtnText = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Placing...';
+  }
+  if (label) label.textContent = 'Placing...';
+
+  const payload = {
+    roundId: state.round.id,
+    gameType: (state.mode || 'COLOR').toUpperCase(),
+    selection: String(state.selected).toUpperCase(),
+    amount: amount / 100,
+    idempotencyKey: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  };
+  console.log('[colour] placeBet →', payload);
 
   try {
     const res = await fetch(`${API}/api/game/bet`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({
-        roundId: state.round.id,
-        gameType: state.mode,
-        selection: state.selected,
-        amount: amount / 100,
-        idempotencyKey: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      }),
+      body: JSON.stringify(payload),
     });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error || 'Bet failed');
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || ('Bet failed (' + res.status + ')'));
 
+    console.log('[colour] placeBet OK', json);
     TG?.HapticFeedback?.notificationOccurred('success');
-    toast(`Bet placed: ₹${amount / 100}`, 'success');
+    toast(`Bet placed ₹${amount / 100} on ${state.selected}`, 'success');
     if (json.balance !== undefined) updateBalance(json.balance);
 
+    // keep selection visible briefly; clear for next bet
     state.selected = null;
     document.querySelectorAll('.bet-btn, .bet-btn-new, .number-btn, .number-ball, .bs-btn').forEach((b) => b.classList.remove('selected'));
-    label.textContent = 'Select Colour / Number';
-    btn.disabled = true;
+    if (label) label.textContent = 'Select Colour / Number';
+    if (btn) {
+      btn.textContent = prevBtnText || 'Place Bet';
+      btn.disabled = true;
+    }
     pollRound();
   } catch (e) {
+    console.error('[colour] placeBet FAIL', e);
     TG?.HapticFeedback?.notificationOccurred('error');
-    toast(e.message, 'error');
-    btn.disabled = false;
+    toast(e.message || 'Bet failed', 'error');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevBtnText || 'Place Bet';
+    }
   }
 }
 
