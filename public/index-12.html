@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0E17" />
+  <title>Colour Predict</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            bg: '#0B0E17',
+            surface: '#151A28',
+            surface2: '#1E2433',
+            border: 'rgba(255,255,255,0.06)',
+            primary: '#7C3AED',
+            red: '#FF2D55',
+            green: '#00E676',
+            gold: '#FBBF24',
+            violet: '#A855F7',
+          },
+          fontFamily: {
+            sans: ['Inter', 'SF Pro Display', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body class="min-h-screen font-sans antialiased" style="background:#0B0E17;color:#F1F5F9;">
+
+  <!-- ═══════════════ OVERLAYS ═══════════════ -->
+
+  <div id="loading-overlay" class="fixed inset-0 z-[100] bg-bg flex items-center justify-center">
+    <div class="text-center">
+      <div class="spinner mb-4"></div>
+      <div class="text-sm text-white/40">Loading...</div>
+    </div>
+  </div>
+
+  <div id="age-gate" class="fixed inset-0 z-[95] bg-black/95 backdrop-blur-md flex items-center justify-center p-6 hidden">
+    <div class="glass-card p-6 max-w-sm w-full text-center">
+      <div class="text-4xl mb-3">🔞</div>
+      <h2 class="text-xl font-black mb-2">18+ Only</h2>
+      <p class="text-white/60 text-sm mb-6 leading-relaxed">
+        This is a real-money prediction game. You must be 18 or older to continue.
+      </p>
+      <button onclick="acceptAge()" class="btn-primary w-full py-3.5">
+        I am 18 or older
+      </button>
+      <p class="text-[11px] text-white/30 mt-4 leading-relaxed">
+        Play responsibly. Gambling involves financial risk.
+      </p>
+    </div>
+  </div>
+
+  <div id="result-overlay" class="fixed inset-0 z-[90] pointer-events-none flex items-center justify-center hidden">
+    <div id="result-card" class="result-card">
+      <div id="result-emoji" class="text-6xl mb-3">🎉</div>
+      <div id="result-title" class="text-2xl font-black tracking-wide">YOU WON</div>
+      <div id="result-amount" class="text-3xl font-black mt-2 tabular-nums">₹0.00</div>
+      <div id="result-sub" class="text-xs mt-2 opacity-70">RED · #5</div>
+    </div>
+  </div>
+
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[110] px-4 py-2.5 rounded-xl text-sm font-medium shadow-2xl transition-all duration-300 opacity-0 pointer-events-none"></div>
+
+  <!-- ═══════════════ APP SHELL ═══════════════ -->
+
+  <div id="app" class="max-w-lg mx-auto min-h-screen flex flex-col relative">
+
+    <header id="app-header" class="app-header hidden">
+      <div class="flex items-center gap-2.5">
+        <div class="logo-badge">CP</div>
+        <div>
+          <div class="font-bold text-[15px] leading-none">Colour Predict</div>
+          <div class="text-[10px] text-white/40 leading-none mt-0.5">Fast · Fair · Fun</div>
+        </div>
+      </div>
+      <div id="balance-pill" class="balance-pill">
+        <span class="text-white/40 text-[10px] uppercase tracking-wider">Balance</span>
+        <span id="balance-value" class="font-bold tabular-nums text-green">₹0.00</span>
+      </div>
+    </header>
+
+    <div id="live-ticker" class="live-ticker hidden">
+      <div class="ticker-scroll" id="ticker-items">
+        <div class="ticker-item placeholder">Loading results...</div>
+      </div>
+    </div>
+
+    <main id="main-content" class="flex-1 pb-28 px-4">
+
+      <!-- LANDING -->
+      <section data-view="landing" class="view pt-8 space-y-6">
+        <div class="text-center">
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary/20 border border-primary/30 text-primary text-[11px] font-semibold uppercase tracking-wider mb-4">
+            <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
+            Live Now
+          </div>
+          <h1 class="text-[32px] font-black leading-tight tracking-tight">
+            Predict. <span class="text-red">Play.</span> <span class="text-green">Win.</span>
+          </h1>
+          <p class="text-white/50 text-sm mt-3 max-w-xs mx-auto leading-relaxed">
+            The fastest colour prediction game on Telegram. Live rounds every 60 seconds.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div class="payout-card red glass-card p-4 text-center">
+            <div class="text-3xl mb-1">🔴</div>
+            <div class="text-xs text-white/50">Colour</div>
+            <div class="text-xl font-black text-red mt-1">1.96x</div>
+          </div>
+          <div class="payout-card green glass-card p-4 text-center">
+            <div class="text-3xl mb-1">🔢</div>
+            <div class="text-xs text-white/50">Number</div>
+            <div class="text-xl font-black text-green mt-1">6.45x</div>
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <h3 class="text-xs font-semibold text-white/40 uppercase tracking-wider">How it works</h3>
+          <div class="glass-card p-3 flex items-center gap-3">
+            <div class="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center text-sm font-black text-primary">1</div>
+            <div>
+              <div class="font-semibold text-sm">Login with Telegram</div>
+              <div class="text-xs text-white/50 mt-0.5">One tap. No forms, no passwords.</div>
+            </div>
+          </div>
+          <div class="glass-card p-3 flex items-center gap-3">
+            <div class="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center text-sm font-black text-primary">2</div>
+            <div>
+              <div class="font-semibold text-sm">Add funds</div>
+              <div class="text-xs text-white/50 mt-0.5">UPI or USDT · Instant approval</div>
+            </div>
+          </div>
+          <div class="glass-card p-3 flex items-center gap-3">
+            <div class="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center text-sm font-black text-primary">3</div>
+            <div>
+              <div class="font-semibold text-sm">Predict & win</div>
+              <div class="text-xs text-white/50 mt-0.5">Payouts land instantly in your wallet.</div>
+            </div>
+          </div>
+        </div>
+
+        <p class="text-center text-[10px] text-white/30 leading-relaxed">
+          18+ · Play responsibly · Provably fair rounds
+        </p>
+      </section>
+
+      <!-- GAME -->
+      <section data-view="game" class="view hidden pt-3 space-y-3">
+
+        <!-- ═══ MORE GAMES LOBBY ═══ -->
+        <div class="games-lobby" id="games-lobby">
+          <div class="games-lobby-head">
+            <span class="section-label" style="margin:0">More Games</span>
+            <span class="text-[10px] text-white/40">Same wallet · Provably fair</span>
+          </div>
+          <div class="games-scroll" id="games-scroll">
+                        <button type="button" class="game-card active" data-open-game="colour">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><circle cx="14" cy="20" r="8" fill="#10B981"/><circle cx="26" cy="20" r="8" fill="#EF4444"/><circle cx="20" cy="14" r="7" fill="#8B5CF6"/></svg></span>
+              <span class="game-card-name">Colour</span>
+              <span class="game-card-tag">1.96x</span>
+            </button>
+            <button type="button" class="game-card" data-open-game="numbers">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><circle cx="12" cy="14" r="6" fill="#EF4444"/><circle cx="28" cy="14" r="6" fill="#10B981"/><circle cx="12" cy="28" r="6" fill="#8B5CF6"/><circle cx="28" cy="28" r="6" fill="#F59E0B"/><text x="12" y="16" text-anchor="middle" fill="#fff" font-size="8" font-weight="800">0</text><text x="28" y="16" text-anchor="middle" fill="#fff" font-size="8" font-weight="800">1</text></svg></span>
+              <span class="game-card-name">Numbers</span>
+              <span class="game-card-tag">0-9</span>
+            </button>
+            <button type="button" class="game-card" data-open-game="bigsmall">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><rect x="4" y="10" width="14" height="20" rx="4" fill="#F59E0B"/><rect x="22" y="10" width="14" height="20" rx="4" fill="#3B82F6"/><text x="11" y="24" text-anchor="middle" fill="#fff" font-size="9" font-weight="800">B</text><text x="29" y="24" text-anchor="middle" fill="#fff" font-size="9" font-weight="800">S</text></svg></span>
+              <span class="game-card-name">Big·Small</span>
+              <span class="game-card-tag">1.95x</span>
+            </button>
+<button type="button" class="game-card" data-open-game="aviator">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><defs><linearGradient id="ag" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#F43F5E"/><stop offset="1" stop-color="#FB7185"/></linearGradient></defs><path fill="url(#ag)" d="M6 22 L28 14 L32 18 L18 24 L14 30 L10 26 Z"/><path fill="#38BDF8" opacity=".5" d="M4 26 Q16 20 30 16"/></svg></span>
+              <span class="game-card-name">Aviator</span>
+              <span class="game-card-tag">Crash</span>
+            </button>
+            <button type="button" class="game-card" data-open-game="mines">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><rect x="6" y="6" width="12" height="12" rx="3" fill="#2A2443" stroke="#8B5CF6"/><rect x="22" y="6" width="12" height="12" rx="3" fill="#2A2443"/><rect x="6" y="22" width="12" height="12" rx="3" fill="#2A2443"/><circle cx="28" cy="28" r="7" fill="#EF4444"/><path stroke="#FBBF24" stroke-width="2" d="M30 18 L32 12" fill="none"/></svg></span>
+              <span class="game-card-name">Mines</span>
+              <span class="game-card-tag">5×5</span>
+            </button>
+            <button type="button" class="game-card" data-open-game="dice">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><rect x="8" y="8" width="24" height="24" rx="6" fill="url(#dg)"/><defs><linearGradient id="dg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#A78BFA"/><stop offset="1" stop-color="#7C3AED"/></linearGradient></defs><circle cx="16" cy="16" r="2.5" fill="#fff"/><circle cx="24" cy="24" r="2.5" fill="#fff"/><circle cx="20" cy="20" r="2.5" fill="#fff"/></svg></span>
+              <span class="game-card-name">Dice</span>
+              <span class="game-card-tag">1-100</span>
+            </button>
+            <button type="button" class="game-card" data-open-game="wheel">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="14" fill="none" stroke="#8B5CF6" stroke-width="6" stroke-dasharray="8 6"/><circle cx="20" cy="20" r="5" fill="#EC4899"/></svg></span>
+              <span class="game-card-name">Wheel</span>
+              <span class="game-card-tag">Spin</span>
+            </button>
+            <button type="button" class="game-card" data-open-game="dragontiger">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><rect x="4" y="8" width="14" height="20" rx="3" fill="#1E1B2E" stroke="#EF4444"/><rect x="22" y="8" width="14" height="20" rx="3" fill="#1E1B2E" stroke="#3B82F6"/><text x="11" y="22" text-anchor="middle" fill="#EF4444" font-size="10" font-weight="700">D</text><text x="29" y="22" text-anchor="middle" fill="#3B82F6" font-size="10" font-weight="700">T</text></svg></span>
+              <span class="game-card-name">D·Tiger</span>
+              <span class="game-card-tag">Cards</span>
+            </button>
+            <button type="button" class="game-card" data-open-game="andarbahar">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><rect x="12" y="6" width="16" height="22" rx="3" fill="#F8FAFC" stroke="#8B5CF6"/><text x="20" y="20" text-anchor="middle" fill="#7C3AED" font-size="12" font-weight="800">A</text></svg></span>
+              <span class="game-card-name">A·Bahar</span>
+              <span class="game-card-tag">Cards</span>
+            </button>
+            <button type="button" class="game-card" data-open-game="plinko">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><circle cx="20" cy="8" r="3" fill="#EC4899"/><circle cx="12" cy="16" r="2" fill="#64748B"/><circle cx="28" cy="16" r="2" fill="#64748B"/><circle cx="8" cy="24" r="2" fill="#64748B"/><circle cx="20" cy="24" r="2" fill="#64748B"/><circle cx="32" cy="24" r="2" fill="#64748B"/></svg></span>
+              <span class="game-card-name">Plinko</span>
+              <span class="game-card-tag">Drop</span>
+            </button>
+            <button type="button" class="game-card" data-open-game="limbo">
+              <span class="game-card-ico"><svg viewBox="0 0 40 40"><polyline points="6,30 14,22 20,26 28,10 34,14" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linecap="round"/><circle cx="28" cy="10" r="3" fill="#EC4899"/></svg></span>
+              <span class="game-card-name">Limbo</span>
+              <span class="game-card-tag">Target</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- ═══ AVIATOR PANEL ═══ -->
+        <div id="aviator-panel" class="mini-game-panel hidden">
+          <div class="mg-head">
+            <button type="button" class="mg-back" data-open-game="colour">←</button>
+            <div class="mg-title">Aviator</div>
+            <span class="mg-fair-btn">Fair</span>
+          </div>
+          <div class="last-strip" id="av-last-strip"></div>
+          <div class="av-stage">
+            <div class="av-mult-display" id="aviator-mult">1.00x</div>
+            <div class="av-status" id="aviator-status">Place bet to take off</div>
+            <div class="av-crashed-label hidden" id="av-crashed-label">FLEW AWAY</div>
+            <svg id="av-graph-svg" class="av-graph" viewBox="0 0 320 160" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="avStroke" x1="0" y1="0" x2="1" y2="0">
+                  <stop stop-color="#8B5CF6"/><stop offset="1" stop-color="#EC4899"/>
+                </linearGradient>
+              </defs>
+              <g stroke="rgba(255,255,255,0.06)" stroke-width="1">
+                <line x1="0" y1="40" x2="320" y2="40"/><line x1="0" y1="80" x2="320" y2="80"/><line x1="0" y1="120" x2="320" y2="120"/>
+              </g>
+              <path id="av-curve" d="M 20 140" fill="none" stroke="url(#avStroke)" stroke-width="3" stroke-linecap="round"/>
+              <g id="av-plane" transform="translate(8,130)">
+                <path d="M0 8 L18 2 L22 6 L10 10 L6 16 L2 12 Z" fill="#F43F5E"/>
+              </g>
+            </svg>
+          </div>
+          <div class="mg-chip-row" id="aviator-chips">
+            <button type="button" data-av-chip="10" class="chip">₹10</button>
+            <button type="button" data-av-chip="50" class="chip">₹50</button>
+            <button type="button" data-av-chip="100" class="chip active">₹100</button>
+            <button type="button" data-av-chip="500" class="chip">₹500</button>
+            <button type="button" data-av-chip="1000" class="chip">₹1K</button>
+          </div>
+          <div class="av-auto-row">
+            <label class="av-auto-label">Auto cashout
+              <input type="number" id="av-auto-input" min="0" step="0.1" placeholder="e.g. 2.00" class="av-auto-input" />
+            </label>
+          </div>
+          <div class="mg-actions">
+            <button type="button" id="aviator-bet-btn" class="place-bet-btn">Bet ₹100</button>
+            <button type="button" id="aviator-cashout-btn" class="mg-cashout hidden" disabled>Cash Out</button>
+          </div>
+          <div class="mg-history" id="aviator-history"></div>
+        </div>
+
+        <div id="mines-panel" class="mini-game-panel hidden">
+          <div class="mg-head">
+            <button type="button" class="mg-back" data-open-game="colour">←</button>
+            <div class="mg-title">Mines</div>
+            <span class="mg-fair-btn">Fair</span>
+          </div>
+          <div class="last-strip" id="mn-last-strip"></div>
+          <div class="mines-meta">
+            <label class="mines-mines-label">Mines
+              <select id="mines-count" class="mines-select">
+                <option value="3">3</option>
+                <option value="5" selected>5</option>
+                <option value="10">10</option>
+                <option value="15">15</option>
+                <option value="20">20</option>
+              </select>
+            </label>
+            <div class="mines-payout">Next <span id="mines-next-mult">1.12x</span></div>
+          </div>
+          <div class="mines-grid" id="mines-grid"></div>
+          <div class="mg-chip-row" id="mines-chips">
+            <button type="button" data-mn-chip="10" class="chip">₹10</button>
+            <button type="button" data-mn-chip="50" class="chip">₹50</button>
+            <button type="button" data-mn-chip="100" class="chip active">₹100</button>
+            <button type="button" data-mn-chip="500" class="chip">₹500</button>
+            <button type="button" data-mn-chip="1000" class="chip">₹1K</button>
+          </div>
+          <div class="mg-actions">
+            <button type="button" id="mines-start-btn" class="place-bet-btn">Bet ₹100</button>
+            <button type="button" id="mines-cashout-btn" class="mg-cashout hidden" disabled>Cash Out</button>
+          </div>
+          <div class="mg-history" id="mines-history"></div>
+        </div>
+
+<div id="dice-panel" class="mini-game-panel hidden">
+          <div class="mg-head">
+            <button type="button" class="mg-back" data-open-game="colour">← Colour</button>
+            <div class="mg-title">🎲 Dice</div>
+            <span class="mg-fair-btn">PF</span>
+          </div>
+          <div class="last-strip" id="dice-last-strip"></div>
+          <div class="mg-stage dice-stage">
+            <div class="mg-big" id="dice-result">—</div>
+            <div class="mg-sub" id="dice-status">Pick Under / Over</div>
+            <div class="dice-track">
+              <div class="dice-win-fill" id="dice-win-fill"></div>
+              <div class="dice-ball" id="dice-ball"></div>
+            </div>
+          </div>
+          <div class="mg-side-row">
+            <button type="button" data-dice-mode="under" class="mg-side active">Under</button>
+            <button type="button" data-dice-mode="over" class="mg-side">Over</button>
+          </div>
+          <label class="mg-slider-label">Target <span id="dice-target-val">50</span>
+            <input type="range" id="dice-target" min="2" max="98" value="50" class="mg-range" />
+          </label>
+          <div class="mg-chip-row">
+            <button type="button" data-d-chip="10" class="chip">₹10</button>
+            <button type="button" data-d-chip="50" class="chip">₹50</button>
+            <button type="button" data-d-chip="100" class="chip active">₹100</button>
+            <button type="button" data-d-chip="500" class="chip">₹500</button>
+            <button type="button" data-d-chip="1000" class="chip">₹1K</button>
+          </div>
+          <button type="button" id="dice-play-btn" class="place-bet-btn">Roll ₹100</button>
+          <div class="mg-fair-row-inline"><span>Seed</span><code id="dice-ss">—</code></div>
+          <div class="mg-fair-row-inline"><span>Hash</span><code id="dice-hash">—</code></div>
+          <div class="mg-history" id="dice-history"></div>
+        </div>
+
+        <!-- WHEEL -->
+        <div id="wheel-panel" class="mini-game-panel hidden">
+          <div class="mg-head">
+            <button type="button" class="mg-back" data-open-game="colour">←</button>
+            <div class="mg-title">Wheel</div>
+            <span class="mg-fair-btn">Fair</span>
+          </div>
+          <div class="last-strip" id="wheel-last-strip"></div>
+          <div class="wheel-wrap">
+            <div class="wheel-pointer">▼</div>
+            <div class="wheel-disk" id="wheel-disk"></div>
+          </div>
+          <div class="mg-big" id="wheel-result" style="text-align:center">—</div>
+          <div class="mg-chip-row">
+            <button type="button" data-w-chip="10" class="chip">₹10</button>
+            <button type="button" data-w-chip="50" class="chip">₹50</button>
+            <button type="button" data-w-chip="100" class="chip active">₹100</button>
+            <button type="button" data-w-chip="500" class="chip">₹500</button>
+            <button type="button" data-w-chip="1000" class="chip">₹1K</button>
+          </div>
+          <button type="button" id="wheel-play-btn" class="place-bet-btn">Spin ₹100</button>
+          <div class="mg-fair-row-inline"><span>Seed</span><code id="wheel-ss">—</code></div>
+          <div class="mg-history" id="wheel-history"></div>
+        </div>
+
+        <!-- DRAGON TIGER -->
+        <div id="dragontiger-panel" class="mini-game-panel hidden">
+          <div class="mg-head">
+            <button type="button" class="mg-back" data-open-game="colour">← Colour</button>
+            <div class="mg-title">🐉 Dragon Tiger</div>
+            <span class="mg-fair-btn">PF</span>
+          </div>
+          <div class="last-strip" id="dt-last-strip"></div>
+          <div class="dt-cards">
+            <div class="dt-slot">
+              <div class="dt-label">Dragon</div>
+              <div class="pcard-slot" id="dt-dragon-card"><div class="pcard back"></div></div>
+            </div>
+            <div class="dt-vs">VS</div>
+            <div class="dt-slot">
+              <div class="dt-label">Tiger</div>
+              <div class="pcard-slot" id="dt-tiger-card"><div class="pcard back"></div></div>
+            </div>
+          </div>
+          <div class="mg-sub" id="dt-status" style="text-align:center;margin-bottom:10px">Choose a side</div>
+          <div class="mg-side-row">
+            <button type="button" data-dt-side="dragon" class="mg-side active">Dragon 1.95x</button>
+            <button type="button" data-dt-side="tiger" class="mg-side">Tiger 1.95x</button>
+          </div>
+          <div class="mg-chip-row">
+            <button type="button" data-dt-chip="10" class="chip">₹10</button>
+            <button type="button" data-dt-chip="50" class="chip">₹50</button>
+            <button type="button" data-dt-chip="100" class="chip active">₹100</button>
+            <button type="button" data-dt-chip="500" class="chip">₹500</button>
+            <button type="button" data-dt-chip="1000" class="chip">₹1K</button>
+          </div>
+          <button type="button" id="dt-play-btn" class="place-bet-btn">Deal ₹100</button>
+          <div class="mg-history" id="dt-history"></div>
+        </div>
+
+        <!-- ANDAR BAHAR -->
+        <div id="andarbahar-panel" class="mini-game-panel hidden">
+          <div class="mg-head">
+            <button type="button" class="mg-back" data-open-game="colour">← Colour</button>
+            <div class="mg-title">🃏 Andar Bahar</div>
+            <span class="mg-fair-btn">PF</span>
+          </div>
+          <div class="mg-stage">
+            <div class="text-[10px] text-white/40 uppercase font-bold">Middle card</div>
+            <div class="pcard-slot" id="ab-mid-card" style="margin:10px auto"><div class="pcard back"></div></div>
+            <div class="mg-sub">Depth: <span id="ab-depth">—</span></div>
+            <div class="mg-sub" id="ab-status">Pick Andar or Bahar</div>
+          </div>
+          <div class="mg-side-row">
+            <button type="button" data-ab-side="andar" class="mg-side active">Andar</button>
+            <button type="button" data-ab-side="bahar" class="mg-side">Bahar</button>
+          </div>
+          <div class="mg-chip-row">
+            <button type="button" data-ab-chip="10" class="chip">₹10</button>
+            <button type="button" data-ab-chip="50" class="chip">₹50</button>
+            <button type="button" data-ab-chip="100" class="chip active">₹100</button>
+            <button type="button" data-ab-chip="500" class="chip">₹500</button>
+            <button type="button" data-ab-chip="1000" class="chip">₹1K</button>
+          </div>
+          <button type="button" id="ab-play-btn" class="place-bet-btn">Play ₹100</button>
+          <div class="mg-history" id="ab-history"></div>
+        </div>
+
+        <!-- PLINKO -->
+        <div id="plinko-panel" class="mini-game-panel hidden">
+          <div class="mg-head">
+            <button type="button" class="mg-back" data-open-game="colour">← Colour</button>
+            <div class="mg-title">🔴 Plinko</div>
+            <span class="mg-fair-btn">PF</span>
+          </div>
+          <div class="last-strip" id="plinko-last-strip"></div>
+          <div class="plinko-stage">
+            <div class="plinko-ball" id="plinko-ball"></div>
+            <div class="plinko-board" id="plinko-board"></div>
+          </div>
+          <div class="plinko-buckets">
+            <div class="plinko-bucket">11x</div>
+            <div class="plinko-bucket">3x</div>
+            <div class="plinko-bucket">1.3x</div>
+            <div class="plinko-bucket">0.7x</div>
+            <div class="plinko-bucket">0.4x</div>
+            <div class="plinko-bucket">0.7x</div>
+            <div class="plinko-bucket">1.3x</div>
+            <div class="plinko-bucket">3x</div>
+            <div class="plinko-bucket">11x</div>
+          </div>
+          <div class="mg-sub" id="plinko-slot" style="text-align:center;margin-bottom:10px">Drop a ball</div>
+          <div class="mg-chip-row">
+            <button type="button" data-pl-chip="10" class="chip">₹10</button>
+            <button type="button" data-pl-chip="50" class="chip">₹50</button>
+            <button type="button" data-pl-chip="100" class="chip active">₹100</button>
+            <button type="button" data-pl-chip="500" class="chip">₹500</button>
+            <button type="button" data-pl-chip="1000" class="chip">₹1K</button>
+          </div>
+          <button type="button" id="plinko-play-btn" class="place-bet-btn">Drop ₹100</button>
+          <div class="mg-history" id="plinko-history"></div>
+        </div>
+
+        <!-- LIMBO -->
+        <div id="limbo-panel" class="mini-game-panel hidden">
+          <div class="mg-head">
+            <button type="button" class="mg-back" data-open-game="colour">← Colour</button>
+            <div class="mg-title">📈 Limbo</div>
+            <span class="mg-fair-btn">PF</span>
+          </div>
+          <div class="last-strip" id="limbo-last-strip"></div>
+          <div class="mg-stage">
+            <div class="limbo-chart" id="limbo-chart"></div>
+            <div class="mg-big" id="limbo-result">—</div>
+            <div class="mg-sub">Target <span id="limbo-target-label">2.00x</span></div>
+            <div class="mg-sub" id="limbo-status">Set target &amp; play</div>
+          </div>
+          <label class="mg-slider-label">Target <span id="limbo-target-val">2.00x</span>
+            <input type="range" id="limbo-target" min="1.1" max="20" step="0.1" value="2" class="mg-range" />
+          </label>
+          <div class="mg-chip-row">
+            <button type="button" data-lb-chip="10" class="chip">₹10</button>
+            <button type="button" data-lb-chip="50" class="chip">₹50</button>
+            <button type="button" data-lb-chip="100" class="chip active">₹100</button>
+            <button type="button" data-lb-chip="500" class="chip">₹500</button>
+            <button type="button" data-lb-chip="1000" class="chip">₹1K</button>
+          </div>
+          <button type="button" id="limbo-play-btn" class="place-bet-btn">Play ₹100</button>
+          <div class="mg-history" id="limbo-history"></div>
+        </div>
+
+        <div id="colour-predict-panel">
+
+
+        <div class="winner-ticker">
+          <div class="winner-scroll" id="winner-scroll">
+            <div class="winner-item">🔥 Loading live winners...</div>
+          </div>
+
+        <!-- Sticky round strip — always visible while betting -->
+        <div class="sticky-round" id="sticky-round">
+          <div class="sticky-round-left">
+            <span class="sticky-label">Period</span>
+            <span id="period-id-sticky" class="sticky-period">—</span>
+          </div>
+          <div class="sticky-round-mid">
+            <span id="status-badge-sticky" class="status-badge open">OPEN</span>
+          </div>
+          <div class="sticky-round-right">
+            <span id="countdown-text-sticky" class="sticky-timer">60</span>
+            <span class="sticky-sec">s</span>
+          </div>
+        </div>
+
+        </div>
+
+        <div class="round-card-new">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold">ROUND</div>
+              <div id="period-id" class="font-mono font-black text-[17px] mt-0.5 text-white">—</div>
+            </div>
+            <div id="status-badge" class="status-badge open">OPEN</div>
+          </div>
+
+          <div class="pool-hero">
+            <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold">TOTAL POOL</div>
+            <div id="pool-total" class="pool-value">₹0</div>
+            <div class="text-[11px] text-white/40 mt-1">
+              <span id="players-count">0</span> players · LIVE
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between mt-4">
+            <div class="flex-1">
+              <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold">LAST RESULT</div>
+              <div id="result-inline" class="font-black text-lg mt-0.5 text-white/60">Awaiting</div>
+            </div>
+            <div class="countdown-ring">
+              <svg viewBox="0 0 90 90" class="ring-svg">
+                <circle cx="45" cy="45" r="38" stroke="rgba(255,255,255,0.08)" stroke-width="7" fill="none" />
+                <circle id="ring-progress" cx="45" cy="45" r="38" stroke="url(#ring-grad)" stroke-width="7" fill="none"
+                  stroke-linecap="round" stroke-dasharray="238.76" stroke-dashoffset="0" />
+                <defs>
+                  <linearGradient id="ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#7C3AED" />
+                    <stop offset="100%" stop-color="#DB2777" />
+                  </linearGradient>
+                </defs>
+              </svg>
+              <div class="ring-text">
+                <div id="countdown-text" class="text-3xl font-black tabular-nums leading-none">60</div>
+                <div class="text-[9px] uppercase tracking-widest text-white/40 mt-0.5 font-bold">SEC</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        
+        <!-- Duration lanes -->
+        <div class="classic-mode-bar">
+          <span class="classic-mode-title" id="classic-mode-title">Colour Trading</span>
+          <span class="classic-mode-hint">Live rounds · same timer</span>
+        </div>
+        <div class="duration-tabs" id="duration-tabs">
+          <button type="button" data-duration="30" class="duration-tab">30s</button>
+          <button type="button" data-duration="60" class="duration-tab active">1 Min</button>
+          <button type="button" data-duration="120" class="duration-tab">2 Min</button>
+          <button type="button" data-duration="180" class="duration-tab">3 Min</button>
+          <button type="button" data-duration="240" class="duration-tab">4 Min</button>
+          <button type="button" data-duration="300" class="duration-tab">5 Min</button>
+        </div>
+
+        <div class="how-row">
+          <button type="button" class="how-btn" onclick="document.getElementById('how-sheet').classList.toggle('hidden')">How to play</button>
+          <div class="text-[11px] text-white/40">Live board · Fast rounds</div>
+        </div>
+
+        <!-- CLASSIC: COLOUR only -->
+        <div class="classic-market" data-classic="colour">
+          <div class="section-label">Colour</div>
+          <div class="grid grid-cols-3 gap-2 mb-3 color-row">
+            <button data-selection="GREEN" data-market="COLOR" class="bet-btn-new bet-green-new">
+              <div class="bet-btn-head"><span class="bet-label-new">Green</span><span class="bet-rate-new">1.96x</span></div>
+            </button>
+            <button data-selection="VIOLET" data-market="COLOR" class="bet-btn-new bet-violet-new">
+              <div class="bet-btn-head"><span class="bet-label-new">Violet</span><span class="bet-rate-new">4.5x</span></div>
+            </button>
+            <button data-selection="RED" data-market="COLOR" class="bet-btn-new bet-red-new">
+              <div class="bet-btn-head"><span class="bet-label-new">Red</span><span class="bet-rate-new">1.96x</span></div>
+            </button>
+          </div>
+        </div>
+
+        <!-- CLASSIC: NUMBERS only -->
+        <div class="classic-market hidden" data-classic="numbers">
+          <div class="section-label">Number</div>
+          <div class="number-balls mb-3" id="number-grid"></div>
+        </div>
+
+        <!-- CLASSIC: BIG / SMALL only -->
+        <div class="classic-market hidden" data-classic="bigsmall">
+          <div class="section-label">Big / Small</div>
+          <div class="grid grid-cols-2 gap-2 mb-3 bs-row">
+            <button data-selection="BIG" data-market="BIGSMALL" class="bs-btn bet-btn-new bet-big-new">
+              <div class="bet-btn-head"><span class="bet-label-new">Big</span><span class="bet-rate-new">1.95x</span></div>
+            </button>
+            <button data-selection="SMALL" data-market="BIGSMALL" class="bs-btn bet-btn-new bet-small-new">
+              <div class="bet-btn-head"><span class="bet-label-new">Small</span><span class="bet-rate-new">1.95x</span></div>
+            </button>
+          </div>
+        </div>
+
+        <div class="chip-section">
+          <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold mb-2">BET AMOUNT</div>
+          <div class="chip-row" id="chip-row">
+            <button data-chip="10" class="chip">₹10</button>
+            <button data-chip="50" class="chip">₹50</button>
+            <button data-chip="100" class="chip active">₹100</button>
+            <button data-chip="500" class="chip">₹500</button>
+            <button data-chip="1000" class="chip">₹1K</button>
+            <button data-chip="custom" class="chip chip-custom" id="chip-custom-btn">Custom</button>
+          </div>
+          <div id="custom-amount-row" class="custom-amount-row hidden">
+            <input id="custom-amount" type="number" min="10" step="10" placeholder="Enter ₹ amount" class="custom-input" />
+          </div>
+        </div>
+
+        <button id="place-bet-btn" class="place-bet-btn pulse-glow" disabled>Place Bet</button>
+
+        <div id="my-current-bet" class="my-bet-card hidden"></div>
+
+        <div>
+          
+        <!-- FAKE / DISPLAY LEADERBOARD (engagement) -->
+        <div class="lb-section mt-4">
+          <div class="lb-section-head">
+            <h3>Today's board</h3>
+            <span>Display rankings</span>
+          </div>
+          <div class="lb-podium" id="lb-podium">
+            <div class="lb-pod lb-2">
+              <div class="lb-crown">🥈</div>
+              <div class="lb-avatar" id="lb-av-2">M</div>
+              <div class="lb-name" id="lb-name-2">—</div>
+              <div class="lb-amt" id="lb-amt-2">₹0</div>
+            </div>
+            <div class="lb-pod lb-1">
+              <div class="lb-crown">👑</div>
+              <div class="lb-avatar lb-av-gold" id="lb-av-1">A</div>
+              <div class="lb-name" id="lb-name-1">—</div>
+              <div class="lb-amt" id="lb-amt-1">₹0</div>
+            </div>
+            <div class="lb-pod lb-3">
+              <div class="lb-crown">🥉</div>
+              <div class="lb-avatar" id="lb-av-3">S</div>
+              <div class="lb-name" id="lb-name-3">—</div>
+              <div class="lb-amt" id="lb-amt-3">₹0</div>
+            </div>
+          </div>
+          <div class="lb-list" id="lb-list"></div>
+        </div>
+
+        <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold mb-2">LAST 10 ROUNDS</div>
+        <div class="hist-chips" id="hist-chips"></div>
+          <div id="recent-results" class="recent-strip"></div>
+        </div>
+        </div><!-- /colour-predict-panel -->
+      </section>
+
+      <!-- WALLET -->
+      <section data-view="wallet" class="view hidden pt-4 space-y-4">
+        <div class="wallet-hero">
+          <div class="text-[10px] uppercase tracking-widest text-white/50 font-semibold">Available Balance</div>
+          <div id="wallet-balance" class="text-4xl font-black mt-2 tabular-nums">₹0.00</div>
+          <div class="text-xs text-white/40 mt-3">Instant withdrawals · 24/7 processing</div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <button data-action="show-deposit" class="action-card action-green">
+            <div class="text-2xl">⬇️</div>
+            <div class="font-bold text-sm mt-1">Deposit</div>
+            <div class="text-[10px] opacity-60">Add funds</div>
+          </button>
+          <button data-action="show-withdraw" class="action-card action-red">
+            <div class="text-2xl">⬆️</div>
+            <div class="font-bold text-sm mt-1">Withdraw</div>
+            <div class="text-[10px] opacity-60">Cash out</div>
+          </button>
+        </div>
+
+        <div id="wallet-form-area" class="hidden"></div>
+
+        <div>
+          <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold mb-2">Recent Transactions</div>
+          <div id="tx-list" class="space-y-2"></div>
+        </div>
+      </section>
+
+      <!-- HISTORY -->
+      <section data-view="history" class="view hidden pt-4 space-y-4">
+        <div class="segmented">
+          <button data-seg="bets" class="seg-btn active">My Bets</button>
+          <button data-seg="txs" class="seg-btn">Transactions</button>
+        </div>
+        
+        <div class="chart-card" id="results-chart-card">
+          <div class="chart-head">
+            <h3>Recent results</h3>
+            <div class="chart-legend">
+              <span><i style="background:#34D399"></i>Green</span>
+              <span><i style="background:#A78BFA"></i>Violet</span>
+              <span><i style="background:#F87171"></i>Red</span>
+            </div>
+          </div>
+          <div class="chart-svg-wrap" id="results-chart"></div>
+          <div class="chart-empty hidden" id="results-chart-empty">No settled rounds yet</div>
+        </div>
+        <div class="chart-card">
+          <table class="results-table" id="results-table">
+            <thead><tr><th>Period</th><th>Colour</th><th>No.</th><th>Time</th></tr></thead>
+            <tbody id="results-tbody"></tbody>
+          </table>
+        </div>
+
+        <div id="history-list" class="space-y-2"></div>
+      </section>
+
+      <!-- SUPPORT -->
+      <section data-view="support" class="view hidden pt-4 space-y-4">
+        <h2 class="text-xl font-black">Support</h2>
+        <p class="text-xs text-white/50">Get help with deposits, withdrawals, or account issues.</p>
+
+        <div id="support-tickets-list" class="space-y-2"></div>
+
+        <div class="glass-card p-4 space-y-3">
+          <div class="font-semibold text-sm">Open a new ticket</div>
+          <input id="sup-subject" placeholder="Subject" class="form-input" />
+          <textarea id="sup-message" rows="3" placeholder="Describe your issue..." class="form-input resize-none"></textarea>
+          <button data-action="create-ticket" class="btn-primary w-full py-3 text-sm">Send to Support</button>
+        </div>
+
+        <div id="support-thread" class="hidden"></div>
+      </section>
+
+      <!-- PROFILE -->
+      <section data-view="profile" class="view hidden pt-4 space-y-4">
+        <div class="profile-hero">
+          <div id="profile-avatar" class="avatar-lg">?</div>
+          <div class="text-lg font-bold mt-3" id="profile-name">Player</div>
+          <div class="text-xs text-white/50" id="profile-username">@—</div>
+          <div class="mt-4 text-2xl font-black" id="profile-balance">₹0.00</div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Total Bets</div>
+            <div class="text-xl font-black mt-1" id="stat-bets">0</div>
+          </div>
+          <div class="stat-box">
+            <div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Total Won</div>
+            <div class="text-xl font-black mt-1 text-green" id="stat-won">₹0</div>
+          </div>
+        </div>
+
+        <div class="glass-card p-4">
+          <div class="flex items-center gap-3 mb-3">
+            <div class="text-2xl">🎁</div>
+            <div>
+              <div class="font-bold text-sm">Refer & Earn</div>
+              <div class="text-[11px] text-white/50">Get bonus on every friend's first deposit</div>
+            </div>
+          </div>
+          <div id="refer-code-row" class="flex items-center gap-2">
+            <input id="refer-code" readonly class="form-input flex-1 font-mono text-xs" />
+            <button data-action="copy-refer" class="btn-primary px-4 py-2 text-xs">Copy</button>
+          </div>
+          <div id="refer-stats" class="text-[11px] text-white/50 mt-3"></div>
+        </div>
+
+        <div class="glass-card divide-y divide-white/5">
+          <div class="info-row"><span class="text-white/50 text-sm">Telegram ID</span><span class="font-mono text-sm" id="info-tgid">—</span></div>
+          <div class="info-row"><span class="text-white/50 text-sm">User ID</span><span class="font-mono text-sm" id="info-uid">—</span></div>
+          <div class="info-row"><span class="text-white/50 text-sm">Status</span><span class="text-sm font-semibold text-green" id="info-status">ACTIVE</span></div>
+        </div>
+
+        <button data-action="open-admin" id="admin-tab-btn" class="glass-card p-4 w-full text-left hidden items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="text-2xl">⚙️</div>
+            <div>
+              <div class="font-bold text-sm">Admin Panel</div>
+              <div class="text-[11px] text-white/50">Manage users, deposits, configs</div>
+            </div>
+          </div>
+          <div class="text-white/30 text-lg">›</div>
+        </button>
+
+        <button data-action="logout" class="btn-danger w-full py-3 text-sm">Log Out</button>
+
+        <p class="text-center text-[10px] text-white/25 leading-relaxed mt-4">
+          18+ only · Play responsibly<br />v1.0
+        </p>
+      </section>
+
+      <!-- ADMIN -->
+      <section data-view="admin" class="view hidden pt-4 space-y-4">
+        <div class="flex items-center gap-3">
+          <button data-action="back-to-profile" class="back-btn">←</button>
+          <h2 class="text-xl font-black">Admin Panel</h2>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box"><div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Users</div><div class="text-xl font-black mt-1" id="adm-users">0</div></div>
+          <div class="stat-box"><div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Rounds</div><div class="text-xl font-black mt-1" id="adm-rounds">0</div></div>
+          <div class="stat-box"><div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Pending D</div><div class="text-xl font-black mt-1 text-gold" id="adm-pendd">0</div></div>
+          <div class="stat-box"><div class="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Pending W</div><div class="text-xl font-black mt-1 text-gold" id="adm-pendw">0</div></div>
+        </div>
+
+        <div class="glass-card p-4">
+          <div class="text-xs uppercase tracking-widest text-white/40 font-semibold">Today</div>
+          <div class="mt-3 space-y-2 text-sm">
+            <div class="flex justify-between"><span class="text-white/50">Staked</span><span class="font-mono font-bold" id="adm-staked">₹0</span></div>
+            <div class="flex justify-between"><span class="text-white/50">Paid</span><span class="font-mono font-bold" id="adm-paid">₹0</span></div>
+            <div class="flex justify-between"><span class="text-white/50">GGR / Net Profit</span><span class="font-mono font-bold text-green" id="adm-ggr">₹0</span></div>
+            <div class="flex justify-between"><span class="text-white/50">Won bets</span><span class="font-mono font-bold text-green" id="adm-won">0</span></div>
+            <div class="flex justify-between"><span class="text-white/50">Lost bets</span><span class="font-mono font-bold text-red" id="adm-lost">0</span></div>
+            <div class="flex justify-between"><span class="text-white/50">All-time GGR</span><span class="font-mono font-bold text-gold" id="adm-all-ggr">₹0</span></div>
+          </div>
+        </div>
+
+        <div class="glass-card p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="font-bold text-sm">📡 Live Ops</div>
+            <button type="button" onclick="loadOpsLive()" class="text-[11px] text-primary font-semibold">Refresh</button>
+          </div>
+          <div id="ops-live-rounds" class="space-y-2 text-xs"></div>
+          <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold pt-2">Big pending bets</div>
+          <div id="ops-big-bets" class="space-y-1 text-xs"></div>
+          <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold pt-2">By game today</div>
+          <div id="ops-by-game" class="space-y-1 text-xs"></div>
+          <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold pt-2">Staff / admin actions</div>
+          <div id="ops-staff-log" class="space-y-1 text-xs max-h-48 overflow-y-auto"></div>
+          <div class="text-[10px] uppercase tracking-widest text-white/40 font-bold pt-2">Deposit approvals</div>
+          <div id="ops-deposit-log" class="space-y-1 text-xs max-h-40 overflow-y-auto"></div>
+        </div>
+
+        <button data-action="download-backup" class="glass-card p-4 w-full text-left flex items-center justify-between">
+          <div><div class="font-bold text-sm">💾 Download Backup</div><div class="text-[11px] text-white/50">Save data before deploy</div></div>
+          <div class="text-white/30">↓</div>
+        </button>
+
+        <div class="glass-card p-4">
+          <div class="font-bold text-sm mb-2">♻️ Restore Backup</div>
+          <input type="file" id="backup-file" accept=".json" class="text-xs mb-2 file:mr-2 file:rounded file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-white" />
+          <button data-action="restore-backup" class="btn-danger w-full py-2.5 text-sm">Restore Now</button>
+        </div>
+
+        <div class="glass-card p-4 space-y-2">
+          <div class="font-bold text-sm">💰 Adjust Balance</div>
+          <div class="text-[11px] text-white/50">Offline payment add / mistake cut. Reason required.</div>
+          <input id="credit-tg" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" placeholder="User Telegram ID" />
+          <input id="credit-amt" type="number" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" placeholder="Amount ₹ (positive = add)" />
+          <input id="credit-reason" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" placeholder="Reason (min 3 chars)" />
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="adminCredit(false)" class="btn-primary w-full text-sm py-2.5">➕ Credit</button>
+            <button type="button" onclick="adminCredit(true)" class="btn-danger w-full text-sm py-2.5">➖ Debit</button>
+          </div>
+        </div>
+
+        <div class="glass-card p-4 space-y-2">
+          <div class="font-bold text-sm">👥 Add Staff / Helper</div>
+          <div class="text-[11px] text-white/50">Give admin panel access to support people</div>
+          <input id="staff-tg" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" placeholder="Helper Telegram ID" />
+          <input id="staff-name" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" placeholder="Name" />
+          <select id="staff-role" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none">
+            <option value="SUPPORT">SUPPORT (tickets)</option>
+            <option value="ADMIN">ADMIN (deposits + credit)</option>
+          </select>
+          <button type="button" onclick="adminAddStaff()" class="btn-primary w-full text-sm py-2.5">Add Staff</button>
+          <div id="staff-list" class="text-xs text-white/50 space-y-1"></div>
+        </div>
+
+        <div class="glass-card p-4 space-y-2">
+          <div class="font-bold text-sm">🏦 Payment Methods</div>
+          <div class="text-[11px] text-white/50">UPI / bank shown to users on deposit</div>
+          <div id="pay-methods-list" class="space-y-2 text-sm"></div>
+          <input id="pm-label" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" placeholder="Label e.g. PhonePe" />
+          <input id="pm-value" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" placeholder="UPI ID / Account" />
+          <button type="button" onclick="adminAddPayment()" class="btn-secondary w-full text-sm py-2.5">Add Method</button>
+        </div>
+
+        <div id="admin-pending-list" class="space-y-2"></div>
+      </section>
+    </main>
+
+    <nav id="bottom-nav" class="bottom-nav hidden" role="navigation" aria-label="Main">
+      <button type="button" data-nav="game" class="nav-tab active" aria-label="Play">
+        <span class="nav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg></span>
+        <span class="nav-label">Play</span>
+      </button>
+      <button type="button" data-nav="wallet" class="nav-tab" aria-label="Wallet">
+        <span class="nav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h3v-4Z"/></svg></span>
+        <span class="nav-label">Wallet</span>
+      </button>
+      <button type="button" data-nav="history" class="nav-tab" aria-label="History">
+        <span class="nav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span>
+        <span class="nav-label">History</span>
+      </button>
+      <button type="button" data-nav="support" class="nav-tab" aria-label="Help">
+        <span class="nav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span>
+        <span class="nav-label">Help</span>
+      </button>
+      <button type="button" data-nav="profile" class="nav-tab" aria-label="Profile">
+        <span class="nav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+        <span class="nav-label">Profile</span>
+      </button>
+    </nav>
+
+  </div>
+
+  
+  <div id="how-sheet" class="fixed inset-0 z-[80] bg-black/80 hidden flex items-end sm:items-center justify-center p-4">
+    <div class="glass-card p-5 max-w-md w-full max-h-[80vh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="font-black text-lg">How it works</h3>
+        <button type="button" class="text-white/50" onclick="document.getElementById('how-sheet').classList.add('hidden')">✕</button>
+      </div>
+      <div class="text-sm text-white/70 space-y-2 leading-relaxed">
+        <p><b>Colour</b> — Green / Violet / Red. Lowest total side wins when 2+ sides have bets.</p>
+        <p><b>Number</b> — Pick 0–9. Lowest total number wins when 2+ numbers have bets.</p>
+        <p><b>Big / Small</b> — Big (5–9) or Small (0–4). Same lowest-total rule.</p>
+        <p><b>One bet</b> per market per round. You may play Colour + Number + Big/Small in the same period.</p>
+        <p><b>Refund</b> only if a market has only one side with money (no contest).</p>
+        <p><b>Support</b> — Tickets 24/7 · typical reply 12–24 hours.</p>
+        <p class="text-white/40 text-xs">No fake leaderboards. Stats are real.</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/games.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
