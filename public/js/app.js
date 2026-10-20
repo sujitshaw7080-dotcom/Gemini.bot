@@ -73,6 +73,8 @@ async function login() {
 }
 
 function enterApp() {
+  try { window.ColourGames && ColourGames.openGame('colour'); } catch (e) {}
+
   document.getElementById('app-header').classList.remove('hidden');
   document.getElementById('bottom-nav').classList.remove('hidden');
   updateBalance(state.user.balance);
@@ -516,7 +518,7 @@ function wireEvents() {
   renderLeaderboard();
   loadHistChips();
 
-  document.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => {
+  document.querySelectorAll('.chip[data-chip]').forEach((c) => c.addEventListener('click', () => {
     const v = c.dataset.chip;
     if (v === 'custom') {
       document.getElementById('custom-amount-row').classList.toggle('hidden');
