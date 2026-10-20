@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const db = require('../utils/database');
+const database = require('../utils/database');
 const { validateInitData } = require('../utils/telegramAuth');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
