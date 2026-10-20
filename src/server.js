@@ -9,7 +9,7 @@ const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
 
-// Init DB early — db.js is now in src/utils/
+// Init DB early — database.js is now in src/utils/
 require('./utils/database');
 
 // Routes — now in src/routes/
