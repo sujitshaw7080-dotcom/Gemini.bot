@@ -11,7 +11,7 @@
     "node": ">=18"
   },
   "dependencies": {
-    "@libsql/client": "^0.14.7",
+    "@libsql/client": "^0.15.14",
     "better-sqlite3": "^11.7.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
