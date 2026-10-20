@@ -15,12 +15,20 @@
     return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
   }
   function getBal() {
+    // SSOT: Wallet singleton first, then legacy state.user.balance
+    try {
+      if (window.Wallet && typeof Wallet.get === 'function') return Wallet.get();
+    } catch (_) {}
     try {
       if (window.state && state.user && typeof state.user.balance === 'number') return state.user.balance;
     } catch (_) {}
     return 0;
   }
   function setBal(v) {
+    if (window.Wallet && typeof Wallet.applyServerBalance === 'function') {
+      Wallet.applyServerBalance(v);
+      return;
+    }
     if (typeof window.updateBalance === 'function') window.updateBalance(v);
     else if (window.state && state.user) state.user.balance = v;
   }
@@ -29,11 +37,30 @@
     else if (typeof window.showToast === 'function') window.showToast(msg);
     else console.log('[games]', msg);
   }
+  /**
+   * Optimistic debit for mock instant games.
+   * Always hydrate Wallet first so we never read stale 0 after Colour shows ₹20k.
+   */
+  async function ensureBal() {
+    if (window.Wallet && !Wallet.isReady()) {
+      await Wallet.refresh();
+    } else if (window.Wallet && Wallet.get() === 0 && window.state?.user?.balance > 0) {
+      Wallet.applyServerBalance(state.user.balance);
+    }
+  }
   function debit(amt) {
+    // Sync hydrate from header state if Wallet is 0 but UI shows money
+    try {
+      if (window.Wallet && Wallet.get() === 0 && state?.user?.balance > 0) {
+        Wallet.applyServerBalance(state.user.balance);
+      }
+    } catch (_) {}
     const bal = getBal();
     if (bal < amt) {
-      toast('Insufficient balance — deposit first');
-      console.log('[bet] blocked insufficient', { bal, amt });
+      toast('Insufficient balance — deposit first (₹' + bal.toFixed(0) + ' available)');
+      console.log('[bet] blocked insufficient', { bal, amt, walletReady: window.Wallet && Wallet.isReady() });
+      // Try one refresh then retry message
+      if (window.Wallet) Wallet.refresh();
       return false;
     }
     setBal(+(bal - amt).toFixed(2));
@@ -91,10 +118,16 @@
       if (title) title.textContent = TITLES[name] || 'Colour Trading';
       try {
         if (window.state) {
+          // Map lobby card → backend gameType (isolated lanes)
+          const modeMap = { colour: 'COLOR', numbers: 'NUMBER', bigsmall: 'BIGSMALL' };
+          state.mode = modeMap[name] || 'COLOR';
           state.selected = null;
           document.querySelectorAll('.bet-btn-new, .bs-btn, .number-ball').forEach(b => b.classList.remove('selected'));
           const place = document.getElementById('place-bet-btn');
           if (place) place.disabled = true;
+          // Poll THIS lane only — Colour:30 does not share round with BigSmall:30
+          if (typeof pollRound === 'function') pollRound();
+          console.log('[openGame] classic lane', state.mode, state.duration);
         }
       } catch (_) {}
     }

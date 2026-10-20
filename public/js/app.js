@@ -74,6 +74,13 @@ async function login() {
 
 function enterApp() {
   try { window.ColourGames && ColourGames.openGame('colour'); } catch (e) {}
+  try {
+    if (state.user && state.user.balance != null && window.Wallet) {
+      Wallet.applyServerBalance(state.user.balance);
+    } else if (window.Wallet) {
+      Wallet.refresh();
+    }
+  } catch (e) { console.warn('[enterApp] wallet', e); }
 
   document.getElementById('app-header').classList.remove('hidden');
   document.getElementById('bottom-nav').classList.remove('hidden');
@@ -124,15 +131,25 @@ async function pollRound() {
   try {
     const gt = (state.mode || 'COLOR').toUpperCase();
     const dur = state.duration || 60;
-    const res = await fetch(`${API}/api/game/round/current?gameType=${gt}&duration=${dur}`, { credentials: 'include' });
-    if (!res.ok) {
-      console.warn('[pollRound]', res.status);
-      return;
+
+    // Lane isolation: each gameType+duration has its own round on server + client
+    if (window.Lanes && typeof Lanes.poll === 'function') {
+      const lane = await Lanes.poll(gt, dur);
+      state.round = lane.round;
+      state.config = lane.config || state.config;
+      state.myBet = lane.myBet;
+    } else {
+      const res = await fetch(`${API}/api/game/round/current?gameType=${gt}&duration=${dur}`, { credentials: 'include' });
+      if (!res.ok) {
+        console.warn('[pollRound]', res.status);
+        return;
+      }
+      const data = await res.json();
+      state.round = data.round || null;
+      state.config = data.config || state.config;
+      state.myBet = data.myBets?.[0] || null;
     }
-    const data = await res.json();
-    state.round = data.round || null;
-    state.config = data.config || state.config;
-    state.myBet = data.myBets?.[0] || null;
+
     if (state.round) {
       renderRound();
       renderMyBet();
@@ -180,8 +197,12 @@ function renderTickerItems(results) {
 
 /* ─── UI HELPERS ───────────────────────────────────────────── */
 function updateBalance(v) {
-  if (typeof v !== 'number') return;
-  state.user.balance = v;
+  if (typeof v !== 'number' || !isFinite(v)) return;
+  if (window.Wallet && typeof Wallet.applyServerBalance === 'function') {
+    Wallet.applyServerBalance(v);
+    return;
+  }
+  if (state.user) state.user.balance = v;
   const el = document.getElementById('balance-value');
   if (el) el.textContent = `₹${v.toFixed(2)}`;
   const w = document.getElementById('wallet-balance');
