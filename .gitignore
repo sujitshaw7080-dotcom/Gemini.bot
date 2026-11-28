@@ -1,9 +1,0 @@
-node_modules/
-.env
-data/
-uploads/
-backup.json
-*.db
-*.db-*
-.DS_Store
-npm-debug.log*
